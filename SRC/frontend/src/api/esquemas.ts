@@ -57,6 +57,7 @@ export const ItemCotizacion = z.object({
 export const CotizacionDetalle = CotizacionResumen.extend({
   items: z.array(ItemCotizacion),
   documento: z.object({ nombre_archivo: z.string(), url_drive: z.string().url().nullable() }),
+  origen: z.enum(["importada", "creada"]),
   proyecto: textoOpcional,
   direccion: textoOpcional,
   fecha_vencimiento: fechaISO.nullable(),

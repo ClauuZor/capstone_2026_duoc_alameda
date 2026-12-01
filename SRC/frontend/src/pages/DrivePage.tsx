@@ -393,6 +393,9 @@ export function DrivePage() {
                         <span className={`inline-block rounded-full px-2.5 py-0.5 text-sm font-medium ${ESTADOS[d.estado].clase}`}>{ESTADOS[d.estado].texto}</span>
                       </td>
                       <td className="px-4 py-3 text-sm">
+                        {d.metodo_extraccion === "ia" && (
+                          <span className="mb-1 inline-block rounded-full bg-hundido px-2 py-0.5 text-xs font-medium text-texto-suave">Leída con IA</span>
+                        )}
                         {d.error && <p className="text-texto-suave">{d.error}</p>}
                         {d.cotizacion_id && (
                           <Link to={`/cotizaciones/${d.cotizacion_id}`} className="font-medium text-vidrio hover:underline">

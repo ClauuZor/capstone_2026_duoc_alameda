@@ -2,7 +2,8 @@ const clp = new Intl.NumberFormat("es-CL", { style: "currency", currency: "CLP",
 const numero = new Intl.NumberFormat("es-CL", { maximumFractionDigits: 1 });
 const MESES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic"];
 
-export const formatCLP = (monto: number) => clp.format(monto);
+/** 1500 → "$1.500"; -40000 → "-$40.000" (Intl daría "$-40.000"). */
+export const formatCLP = (monto: number) => (monto < 0 ? `-${clp.format(-monto)}` : clp.format(monto));
 export const formatNumero = (n: number) => numero.format(n);
 
 /** Formato corto para ejes de gráficos: $850 mil, $12,4 M, $1.204 M. */

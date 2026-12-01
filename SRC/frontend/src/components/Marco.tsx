@@ -1,5 +1,6 @@
 import { NavLink, Outlet } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
+import { Logo } from "./Logo";
 
 const enlace = ({ isActive }: { isActive: boolean }) =>
   `block rounded-md px-3 py-2 font-medium whitespace-nowrap ${isActive ? "bg-vidrio-tenue text-vidrio-fuerte" : "text-texto-suave hover:bg-hundido hover:text-texto"}`;
@@ -12,7 +13,7 @@ export function Marco() {
       <aside className="border-b border-borde bg-superficie md:border-r md:border-b-0">
         <div className="flex flex-col gap-4 p-4 md:sticky md:top-0 md:h-screen md:p-5">
           <div className="flex items-center justify-between md:block">
-            <p className="text-xl font-bold tracking-tight [font-stretch:125%]">Cotiza+</p>
+            <Logo className="-ml-1 h-10" />
             <p className="hidden text-sm text-texto-suave md:mt-0.5 md:block">Cotizaciones del taller</p>
             <button type="button" onClick={() => cerrarSesion()} className="text-sm font-medium text-texto-suave hover:text-texto md:hidden">
               Cerrar sesión
@@ -27,6 +28,9 @@ export function Marco() {
             </NavLink>
             <NavLink to="/drive" className={enlace}>
               Google Drive
+            </NavLink>
+            <NavLink to="/revision" className={enlace}>
+              Revisión con IA
             </NavLink>
           </nav>
           <div className="mt-auto hidden border-t border-borde pt-4 md:block">

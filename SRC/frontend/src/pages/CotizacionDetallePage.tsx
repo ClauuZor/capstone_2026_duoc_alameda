@@ -1,4 +1,5 @@
 import { Link, useLocation, useParams } from "react-router-dom";
+import { BotonPdf } from "../components/BotonPdf";
 import { Encabezado } from "../components/Controles";
 import { EstadoCarga, EstadoError, EstadoVacio } from "../components/Estados";
 import { useCotizacion } from "../hooks/consultas";
@@ -14,7 +15,7 @@ function Ficha({ titulo, filas }: { titulo: string; filas: [string, string | nul
     <div className="rounded-lg border border-borde bg-superficie p-4">
       <h2 className="mb-2 font-semibold">{titulo}</h2>
       {visibles.length === 0 ? (
-        <p className="text-sm text-texto-suave">Sin datos en el PDF.</p>
+        <p className="text-sm text-texto-suave">Sin datos registrados.</p>
       ) : (
         <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
           {visibles.map(([etiqueta, valor]) => (
@@ -32,7 +33,8 @@ function Ficha({ titulo, filas }: { titulo: string; filas: [string, string | nul
 export function CotizacionDetallePage() {
   const { id } = useParams();
   const ubicacion = useLocation();
-  const volverA = (ubicacion.state as { volverA?: string } | null)?.volverA ?? "";
+  const estado = ubicacion.state as { volverA?: string; creada?: boolean } | null;
+  const volverA = estado?.volverA ?? "";
   const idNumerico = Number(id);
   const valido = Number.isInteger(idNumerico) && idNumerico > 0;
   const consulta = useCotizacion(valido ? idNumerico : null);
@@ -56,9 +58,16 @@ export function CotizacionDetallePage() {
   const hayDenominacion = c.items.some((it) => it.denominacion);
   const columnasAntesDelSubtotal = 4 + (hayDenominacion ? 1 : 0) + (hayMedidas ? 1 : 0);
 
+  const tieneOriginal = c.documento.url_drive !== null;
+
   return (
     <>
       <div className="mb-4">{volver}</div>
+      {estado?.creada && (
+        <p role="status" className="mb-4 rounded-lg border border-vidrio/40 bg-vidrio-tenue px-4 py-3 font-medium text-vidrio-fuerte">
+          Cotización N° {c.numero} guardada. Ya puedes descargarla en PDF.
+        </p>
+      )}
       <Encabezado
         titulo={c.numero}
         descripcion={
@@ -77,6 +86,30 @@ export function CotizacionDetallePage() {
           </div>
         }
       />
+
+      <section aria-label="Acciones" className="mb-6 flex flex-wrap items-start gap-3">
+        {tieneOriginal ? (
+          <>
+            <BotonPdf id={c.id} version="original">
+              Descargar PDF original
+            </BotonPdf>
+            <BotonPdf id={c.id} version="generado" variante="secundario">
+              PDF con formato Cotiza+
+            </BotonPdf>
+          </>
+        ) : (
+          <BotonPdf id={c.id} version="generado">
+            Descargar PDF
+          </BotonPdf>
+        )}
+        <Link
+          to="/cotizaciones/nueva"
+          state={{ base: c }}
+          className="rounded-md border border-borde-fuerte bg-superficie px-4 py-2 font-semibold hover:bg-hundido"
+        >
+          Crear una a partir de esta
+        </Link>
+      </section>
 
       <section aria-label="Datos de la cotización" className="mb-8 grid gap-4 md:grid-cols-3">
         <Ficha
@@ -191,7 +224,9 @@ export function CotizacionDetallePage() {
           Documento de origen
         </h2>
         <p className="mt-2 break-all">
-          {c.documento.url_drive ? (
+          {c.origen === "creada" ? (
+            <>Creada en Cotiza+ con el formulario (no proviene de un PDF de Google Drive).</>
+          ) : c.documento.url_drive ? (
             <a href={c.documento.url_drive} target="_blank" rel="noreferrer" className="font-medium text-vidrio hover:underline">
               {c.documento.nombre_archivo} (abrir en Google Drive)
             </a>

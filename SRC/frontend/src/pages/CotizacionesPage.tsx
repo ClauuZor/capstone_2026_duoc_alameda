@@ -6,6 +6,7 @@ import { EstadoCarga, EstadoError, EstadoVacio } from "../components/Estados";
 import { Paginacion } from "../components/Paginacion";
 import { useAnios, useClientes, useCotizaciones } from "../hooks/consultas";
 import { useTitulo } from "../hooks/useTitulo";
+import { BarraActualizacion } from "../components/BarraActualizacion";
 import { FiltrosAtributos, resumenProducto } from "../components/FiltrosAtributos";
 import { escribirFiltros, hayFiltrosActivos, hayFiltrosAtributo, leerFiltros } from "../lib/filtros";
 import { formatCLP, formatFecha, plural } from "../lib/format";
@@ -41,7 +42,18 @@ export function CotizacionesPage() {
 
   return (
     <>
-      <Encabezado titulo="Cotizaciones" descripcion="Busca por número de cotización, nombre o RUT del cliente, o por el proyecto." />
+      <Encabezado
+        titulo="Cotizaciones"
+        descripcion="Busca por número de cotización, nombre o RUT del cliente, o por el proyecto."
+        extra={
+          <div className="flex flex-wrap items-center justify-end gap-3">
+            <BarraActualizacion />
+            <Link to="/cotizaciones/nueva" className="rounded-md bg-vidrio px-4 py-1.5 font-semibold text-white hover:bg-vidrio-fuerte dark:text-fondo">
+              + Nueva cotización
+            </Link>
+          </div>
+        }
+      />
 
       <section aria-label="Filtros" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[2fr_2fr_1fr_auto] lg:items-end">
         <Campo etiqueta="Buscar" id="buscar">

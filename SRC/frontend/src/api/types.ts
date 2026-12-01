@@ -79,6 +79,8 @@ export interface DocumentoOrigen {
 export interface CotizacionDetalle extends CotizacionResumen {
   items: ItemCotizacion[];
   documento: DocumentoOrigen;
+  /** "importada": leída de un PDF de Drive; "creada": hecha en Cotiza+ con el formulario. */
+  origen: "importada" | "creada";
   proyecto: string | null;
   direccion: string | null;
   fecha_vencimiento: string | null;
@@ -206,11 +208,100 @@ export interface FiltrosDocumentos {
   page_size: number;
 }
 
+/* ---------- Revisión con IA ---------- */
+
+export type VeredictoRevision =
+  | "recuperada"
+  | "sin_datos"
+  | "mismo_archivo"
+  | "misma_cotizacion"
+  | "version_modificada"
+  | "cotizacion_distinta"
+  | "fallo";
+
+export interface ResumenRevision {
+  errores: number;
+  duplicados: number;
+  /** Con error o duplicados que aún no se revisan con IA. */
+  pendientes: number;
+  /** Revisados que esperan una decisión (versión modificada o cotización distinta). */
+  por_decidir: number;
+  ia_disponible: boolean;
+  /** Documentos revisados por veredicto (persistente). */
+  por_veredicto: Partial<Record<VeredictoRevision, number>>;
+}
+
+export interface DocumentoRevision {
+  id: number;
+  nombre_archivo: string;
+  estado: EstadoDocumento;
+  error: string | null;
+  url_drive: string | null;
+  veredicto: VeredictoRevision | null;
+  detalle: string | null;
+  fecha_revision: string | null;
+  resuelta: boolean;
+  cotizacion: { id: number; numero: string; cliente: string } | null;
+  original_nombre: string | null;
+  original_url: string | null;
+}
+
+export type TipoListadoRevision = "por_decidir" | "errores" | "duplicados" | "revisados";
+
+export interface ProgresoRevision {
+  estado: "inactivo" | "en_curso" | "terminado" | "cancelado" | "fallido";
+  total: number;
+  revisados: number;
+  por_veredicto: Partial<Record<VeredictoRevision, number>>;
+  mensaje: string | null;
+  inicio: string | null;
+  fin: string | null;
+}
+
+export type AccionRevision = "mantener" | "reemplazar" | "separar";
+
+/** Datos del formulario "Nueva cotización" (POST /cotizaciones). */
+export interface CotizacionNueva extends Partial<Record<(typeof DIMENSIONES_ATRIBUTO)[number], string | null>> {
+  /** Sin número se usa el siguiente correlativo. */
+  numero?: string | null;
+  fecha: string;
+  fecha_vencimiento?: string | null;
+  /** Se reutiliza el cliente con el mismo RUT (o, sin RUT, el mismo nombre). */
+  cliente: { nombre: string; rut?: string | null; email?: string | null; telefono?: string | null };
+  proyecto?: string | null;
+  direccion?: string | null;
+  descuento: number;
+  items: {
+    descripcion: string;
+    cantidad: number;
+    precio_unitario: number;
+    unidad?: string | null;
+    denominacion?: string | null;
+    /** En metros. */
+    ancho_m?: number | null;
+    alto_m?: number | null;
+  }[];
+}
+
+/**
+ * auto: el PDF original de Drive si existe (si no, uno generado);
+ * original: solo el de Drive; generado: uno nuevo con el formato de Cotiza+.
+ */
+export type VersionPdf = "auto" | "original" | "generado";
+
+export interface ArchivoDescargado {
+  blob: Blob;
+  nombre: string;
+}
+
 export interface ApiClient {
   login(email: string, password: string): Promise<TokenResponse>;
   me(): Promise<Usuario>;
   listarCotizaciones(filtros: FiltrosCotizaciones): Promise<Pagina<CotizacionResumen>>;
   obtenerCotizacion(id: number): Promise<CotizacionDetalle>;
+  crearCotizacion(datos: CotizacionNueva): Promise<CotizacionDetalle>;
+  siguienteNumero(): Promise<{ numero: string }>;
+  descargarPdf(id: number, version: VersionPdf): Promise<ArchivoDescargado>;
   listarClientes(): Promise<ClienteResumen[]>;
   aniosDisponibles(): Promise<number[]>;
   metricasResumen(filtros: FiltrosMetricas): Promise<MetricasResumen>;
@@ -227,4 +318,11 @@ export interface ApiClient {
   progresoSincronizacion(): Promise<ProgresoIngesta>;
   cancelarSincronizacion(): Promise<ProgresoIngesta>;
   listarDocumentos(filtros: FiltrosDocumentos): Promise<Pagina<DocumentoIngesta>>;
+  resumenRevision(): Promise<ResumenRevision>;
+  listarRevision(tipo: TipoListadoRevision, page: number, page_size: number, veredicto?: VeredictoRevision): Promise<Pagina<DocumentoRevision>>;
+  iniciarRevision(): Promise<ProgresoRevision>;
+  progresoRevision(): Promise<ProgresoRevision>;
+  cancelarRevision(): Promise<ProgresoRevision>;
+  revisarDocumento(id: number): Promise<DocumentoRevision>;
+  aplicarAccionRevision(id: number, accion: AccionRevision): Promise<DocumentoRevision>;
 }

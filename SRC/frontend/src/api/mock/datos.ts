@@ -189,6 +189,7 @@ export const cotizaciones: CotizacionDetalle[] = [];
             nombre_archivo: `Cotizacion_${numero}_${slug(cliente.nombre)}.pdf`,
             url_drive: `https://drive.google.com/file/d/${drive_file_id}/view`,
           },
+          origen: "importada",
           // Se completan en enriquecer().
           tipo_cliente: null,
           comuna: null,
