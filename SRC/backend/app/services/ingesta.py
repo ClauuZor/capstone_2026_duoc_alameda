@@ -40,6 +40,7 @@ from app.models.item_cotizacion import ItemCotizacion
 from app.schemas.ingesta import ResumenIngesta
 from app.services import drive
 from app.services.extraccion import DatosCotizacion, ExtraccionError, extraer_cotizacion, extraer_texto_pdf
+from app.services.extraccion_ia import extraer_con_ia
 
 log = logging.getLogger(__name__)
 
@@ -71,16 +72,29 @@ class Analisis:
     error: str | None = None
 
 
-def analizar_pdf(contenido: bytes, rut_empresa: str | None) -> Analisis:
-    """Hash + extracción. No toca la base, así que puede correr en paralelo."""
+def analizar_pdf(contenido: bytes, rut_empresa: str | None, nombre_archivo: str | None = None) -> Analisis:
+    """Hash + extracción. No toca la base, así que puede correr en paralelo.
+
+    Primero las reglas; solo si fallan, el respaldo con IA (HU-03), cuando está configurado.
+    """
     hash_archivo = hashlib.sha256(contenido).hexdigest()
     try:
         return Analisis(hash_archivo, datos=extraer_cotizacion(extraer_texto_pdf(contenido), rut_empresa))
     except ExtraccionError as e:
-        return Analisis(hash_archivo, error=str(e))
+        error_reglas = str(e)
     except Exception:
         log.exception("Error inesperado leyendo un PDF")
-        return Analisis(hash_archivo, error="Error inesperado al leer el PDF")
+        error_reglas = "Error inesperado al leer el PDF"
+
+    if not settings.ia_disponible:
+        return Analisis(hash_archivo, error=error_reglas)
+    try:
+        return Analisis(hash_archivo, datos=extraer_con_ia(contenido, rut_empresa, nombre_archivo))
+    except ExtraccionError as e:
+        return Analisis(hash_archivo, error=f"{error_reglas}. IA: {e}")
+    except Exception:
+        log.exception("Error inesperado en el respaldo con IA")
+        return Analisis(hash_archivo, error=f"{error_reglas}. IA: error inesperado")
 
 
 # --------------------------------------------------------------------------- guardado (un solo hilo)
@@ -288,7 +302,7 @@ def guardar_analisis(
 
 def procesar_y_guardar(db: Session, empresa: Empresa, *, google_drive_id: str, nombre_archivo: str, contenido: bytes) -> str:
     """Procesa un PDF ya descargado (usado por la CLI con archivos locales)."""
-    analisis = analizar_pdf(contenido, empresa.rut)
+    analisis = analizar_pdf(contenido, empresa.rut, nombre_archivo)
     return guardar_analisis(db, empresa.id, google_drive_id=google_drive_id, nombre_archivo=nombre_archivo, analisis=analisis)
 
 
@@ -326,7 +340,7 @@ def _descargar_y_analizar(
         except Exception:
             log.warning("No se pudo descargar %s", archivo["id"], exc_info=True)
             return ResultadoArchivo(archivo, error_descarga="No se pudo descargar desde Drive")
-        return ResultadoArchivo(archivo, analisis=analizar_pdf(contenido, rut_empresa))
+        return ResultadoArchivo(archivo, analisis=analizar_pdf(contenido, rut_empresa, archivo["name"]))
 
     pendientes = iter(archivos)
     with ThreadPoolExecutor(max_workers=hilos, thread_name_prefix="ingesta") as pool:
@@ -379,21 +393,27 @@ class Progreso:
             self.errores += 1
 
 
-def _preparar(db: Session, empresa: Empresa) -> tuple[str, str]:
-    """Valida la configuración y devuelve (refresh_token, carpeta)."""
+def refresh_token_empresa(db: Session, empresa_id: int) -> str:
+    """Refresh token de Google Drive de la empresa, o IngestaNoDisponible si no está conectada."""
     if not settings.google_configurado:
         raise IngestaNoDisponible("Google Drive no está configurado en el servidor")
     integracion = db.scalar(
         select(IntegracionGoogleDrive).where(
-            IntegracionGoogleDrive.empresa_id == empresa.id, IntegracionGoogleDrive.activa.is_(True)
+            IntegracionGoogleDrive.empresa_id == empresa_id, IntegracionGoogleDrive.activa.is_(True)
         )
     )
     if integracion is None:
         raise IngestaNoDisponible("La empresa no ha conectado Google Drive")
+    return descifrar(integracion.refresh_token_encrypted)
+
+
+def _preparar(db: Session, empresa: Empresa) -> tuple[str, str]:
+    """Valida la configuración y devuelve (refresh_token, carpeta)."""
+    refresh_token = refresh_token_empresa(db, empresa.id)
     carpeta = empresa.google_drive_folder_id or settings.google_drive_folder_id
     if not carpeta:
         raise IngestaNoDisponible("La empresa no tiene una carpeta de Google Drive configurada")
-    return descifrar(integracion.refresh_token_encrypted), carpeta
+    return refresh_token, carpeta
 
 
 def sincronizar_empresa(

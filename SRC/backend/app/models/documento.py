@@ -1,7 +1,8 @@
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import DateTime, ForeignKey, String, Text, UniqueConstraint, func
+from sqlalchemy import Boolean, DateTime, ForeignKey, String, Text, UniqueConstraint, func
+from sqlalchemy import false as sa_false
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.database import Base
@@ -85,6 +86,12 @@ class Documento(Base):
         DateTime(timezone=True),
         nullable=True
     )
+
+    # Revisión con IA de errores y duplicados (ver app.services.revision_ia).
+    revision_veredicto: Mapped[Optional[str]] = mapped_column(String(30), nullable=True, index=True)
+    revision_detalle: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    revision_fecha: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    revision_resuelta: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=sa_false())
 
     empresa: Mapped["Empresa"] = relationship(
         "Empresa",

@@ -1,8 +1,12 @@
+import logging
+import unicodedata
 from dataclasses import dataclass
-from typing import Annotated
+from typing import Annotated, Literal
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import extract, func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import joinedload, selectinload
 
 from app.api import mapeo
@@ -10,8 +14,12 @@ from app.api.deps import Db, UsuarioActual
 from app.models.cliente import Cliente
 from app.models.cotizacion import Cotizacion
 from app.models.item_cotizacion import ItemCotizacion
-from app.schemas.cotizacion import CotizacionDetalle, CotizacionResumen, Pagina
+from app.schemas.cotizacion import CotizacionDetalle, CotizacionNueva, CotizacionResumen, Pagina, SiguienteNumero
+from app.services import cotizacion_manual, drive
+from app.services.ingesta import refresh_token_empresa
+from app.services.pdf_cotizacion import generar_pdf
 
+log = logging.getLogger(__name__)
 router = APIRouter(prefix="/cotizaciones", tags=["Cotizaciones"])
 
 Texto = Annotated[str | None, Query(max_length=100)]
@@ -106,8 +114,27 @@ def listar_cotizaciones(
     )
 
 
-@router.get("/{cotizacion_id}", response_model=CotizacionDetalle)
-def obtener_cotizacion(cotizacion_id: int, db: Db, usuario: UsuarioActual):
+@router.get("/siguiente-numero", response_model=SiguienteNumero)
+def siguiente_numero(db: Db, usuario: UsuarioActual):
+    """Número que tendrá la próxima cotización creada sin indicar uno."""
+    return SiguienteNumero(numero=cotizacion_manual.siguiente_numero(db, usuario.empresa_id))
+
+
+@router.post("", response_model=CotizacionDetalle, status_code=201)
+def crear_cotizacion(datos: CotizacionNueva, db: Db, usuario: UsuarioActual):
+    try:
+        creada = cotizacion_manual.crear_cotizacion(db, usuario.empresa_id, datos)
+    except cotizacion_manual.CotizacionInvalida as e:
+        db.rollback()
+        raise HTTPException(status_code=409 if isinstance(e, cotizacion_manual.NumeroOcupado) else 422, detail=str(e))
+    except IntegrityError:
+        # Dos cotizaciones creadas al mismo tiempo con el mismo número.
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Ese número de cotización acaba de usarse; inténtalo de nuevo")
+    return mapeo.cotizacion_detalle(_cargar(db, creada.id, usuario.empresa_id))
+
+
+def _cargar(db, cotizacion_id: int, empresa_id: int) -> Cotizacion:
     cotizacion = db.scalar(
         select(Cotizacion)
         .options(
@@ -115,11 +142,60 @@ def obtener_cotizacion(cotizacion_id: int, db: Db, usuario: UsuarioActual):
             selectinload(Cotizacion.items),
             selectinload(Cotizacion.documentos),
         )
-        .where(Cotizacion.id == cotizacion_id, Cotizacion.empresa_id == usuario.empresa_id)
+        .where(Cotizacion.id == cotizacion_id, Cotizacion.empresa_id == empresa_id)
     )
-
     # Una cotización de otra empresa responde 404, igual que una inexistente.
     if not cotizacion:
         raise HTTPException(status_code=404, detail="Cotización no encontrada")
+    return cotizacion
 
-    return mapeo.cotizacion_detalle(cotizacion)
+
+@router.get("/{cotizacion_id}", response_model=CotizacionDetalle)
+def obtener_cotizacion(cotizacion_id: int, db: Db, usuario: UsuarioActual):
+    return mapeo.cotizacion_detalle(_cargar(db, cotizacion_id, usuario.empresa_id))
+
+
+def _adjunto(contenido: bytes, nombre: str) -> Response:
+    # filename= en ASCII para navegadores antiguos y filename*= con el nombre real (tildes, ñ).
+    ascii_ = unicodedata.normalize("NFKD", nombre).encode("ascii", "ignore").decode().replace('"', "") or "cotizacion.pdf"
+    return Response(
+        content=contenido,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f"attachment; filename=\"{ascii_}\"; filename*=UTF-8''{quote(nombre)}"},
+    )
+
+
+@router.get("/{cotizacion_id}/pdf", response_class=Response, responses={200: {"content": {"application/pdf": {}}}})
+def descargar_pdf(
+    cotizacion_id: int,
+    db: Db,
+    usuario: UsuarioActual,
+    version: Literal["auto", "original", "generado"] = "auto",
+):
+    """PDF de la cotización.
+
+    - `original`: el PDF de Google Drive del que se leyó (502 si Drive no responde).
+    - `generado`: un PDF nuevo con el formato de Cotiza+.
+    - `auto`: el original si existe y Drive responde; si no, el generado.
+    """
+    cotizacion = _cargar(db, cotizacion_id, usuario.empresa_id)
+    origen = next(
+        (d for d in sorted(cotizacion.documentos, key=lambda d: (d.estado != "procesado", d.id)) if d.url_drive),
+        None,
+    )
+
+    if version != "generado":
+        if origen is None:
+            if version == "original":
+                raise HTTPException(status_code=404, detail="Esta cotización no tiene un PDF original en Google Drive")
+        else:
+            try:
+                servicio = drive.servicio_drive(refresh_token_empresa(db, usuario.empresa_id))
+                return _adjunto(drive.descargar(servicio, origen.google_drive_id), origen.nombre_archivo)
+            except Exception:
+                log.warning("No se pudo descargar de Drive el PDF de la cotización %s", cotizacion_id, exc_info=True)
+                if version == "original":
+                    raise HTTPException(status_code=502, detail="No se pudo descargar el PDF desde Google Drive")
+
+    contenido = generar_pdf(cotizacion, usuario.empresa)
+    return _adjunto(contenido, f"Cotizacion {cotizacion.numero}.pdf")

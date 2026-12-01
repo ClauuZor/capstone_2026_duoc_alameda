@@ -28,6 +28,15 @@ class Settings(BaseSettings):
     # Descargas simultáneas desde Drive durante la sincronización.
     ingesta_descargas_paralelas: int = 8
 
+    # Respaldo con IA (HU-03): solo se usa cuando las reglas no logran extraer la cotización.
+    anthropic_api_key: str | None = None
+    ia_modelo: str = "claude-opus-5-5"
+    ia_habilitada: bool = True
+
+    @property
+    def ia_disponible(self) -> bool:
+        return bool(self.ia_habilitada and self.anthropic_api_key)
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
