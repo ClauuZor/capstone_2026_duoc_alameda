@@ -100,7 +100,40 @@ username=usuario@empresa.cl&password=********
 }
 ```
 
-`cantidad` admite decimales (m², ml). `unidad` y `url_drive` pueden ser `null`.
+`cantidad` admite decimales (m², ml). `unidad` y `url_drive` pueden ser `null`. `origen` es `"importada"` (leída de un PDF de Drive) o `"creada"` (hecha con el formulario de Cotiza+; en ese caso `documento.url_drive` es `null`).
+
+**`GET /cotizaciones/siguiente-numero`** → `{ "numero": "9521" }`: el mayor número puramente numérico de la empresa más uno. Es el que recibe una cotización creada sin indicar número.
+
+**`POST /cotizaciones`** → `201` con el mismo cuerpo que `GET /cotizaciones/{id}`. Crea una cotización desde el formulario.
+
+```json
+{
+  "numero": null,
+  "fecha": "2026-11-23",
+  "fecha_vencimiento": "2026-12-08",
+  "cliente": { "nombre": "Constructora Andes SpA", "rut": "76.111.222-8", "telefono": null, "email": null },
+  "proyecto": "Ventanas edificio Los Aromos", "direccion": null,
+  "comuna": "Ñuñoa", "tipo_cliente": "EMPRESA", "material": "PVC", "color": null, "vidrio": "Termopanel", "vendedor": null,
+  "descuento": 40000,
+  "items": [
+    { "descripcion": "Corredera 2 hojas PVC termopanel", "cantidad": 4, "precio_unitario": 185000, "denominacion": "V01", "ancho_m": 1.5, "alto_m": 1.2 },
+    { "descripcion": "Instalación", "cantidad": 1, "precio_unitario": 120000 }
+  ]
+}
+```
+
+- El backend calcula subtotales, neto (`suma − descuento`), IVA (19 %) y total; la categoría del ítem (Corredera, Instalación…) y los m² se deducen igual que en la ingesta.
+- El cliente se reutiliza si ya existe uno con ese RUT (o, sin RUT, con el mismo nombre); si no, se crea. Teléfono y correo, si vienen, actualizan los del cliente.
+- Comuna, material, vidrio, etc. se guardan con la misma escritura que los ya registrados ("nunoa" → "Ñuñoa"), para que los filtros los agrupen.
+- `409` si el número ya existe; `422` si el RUT no es válido, no hay ítems, una cantidad no es positiva, el vencimiento es anterior a la emisión o el descuento supera el subtotal.
+
+**`GET /cotizaciones/{id}/pdf?version=auto|original|generado`** → `application/pdf` como adjunto (`Content-Disposition` con el nombre del archivo, expuesto por CORS).
+
+| `version` | Respuesta |
+| --- | --- |
+| `original` | El PDF de Google Drive del que se leyó la cotización. `404` si fue creada en Cotiza+; `502` si Drive no responde o la conexión venció. |
+| `generado` | Un PDF nuevo con el formato de Cotiza+ (encabezado de la empresa, cliente, proyecto, ítems con medidas y totales). Sus etiquetas son las que reconocen las reglas de extracción, así que si se sube a Drive se vuelve a leer sin errores. |
+| `auto` (por defecto) | El original si existe y Drive responde; si no, el generado. |
 
 **`GET /clientes`** → `ClienteResumen[]` (`id`, `nombre`, `rut`), ordenado por nombre. `rut` puede ser `null`.
 
