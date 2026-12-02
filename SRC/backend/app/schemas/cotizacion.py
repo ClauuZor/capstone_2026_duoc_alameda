@@ -19,18 +19,7 @@ class ClienteResumen(BaseModel):
     rut: str | None
 
 
-class AtributosCotizacion(BaseModel):
-    """Atributos comerciales extraídos del PDF; null si el formato no los trae."""
-
-    tipo_cliente: str | None = None
-    comuna: str | None = None
-    material: str | None = None
-    color: str | None = None
-    vidrio: str | None = None
-    vendedor: str | None = None
-
-
-class CotizacionResumen(AtributosCotizacion):
+class CotizacionResumen(BaseModel):
     id: int
     numero: str
     fecha: date
@@ -40,6 +29,9 @@ class CotizacionResumen(AtributosCotizacion):
     iva: int
     total: int
     descuento: int = 0
+    # Características según el rubro, {clave: valor}: {"material": "PVC", "comuna": "Ñuñoa"}.
+    # Los nombres legibles y cuáles sirven para filtrar están en GET /metricas/campos.
+    atributos: dict[str, str] = {}
 
 
 class ItemCotizacion(BaseModel):
@@ -134,12 +126,10 @@ class CotizacionNueva(BaseModel):
     cliente: ClienteNuevo
     proyecto: _texto(255) = None
     direccion: _texto(255) = None
-    comuna: _texto(100) = None
-    tipo_cliente: _texto(50) = None
-    material: _texto(50) = None
-    color: _texto(50) = None
-    vidrio: _texto(50) = None
-    vendedor: _texto(100) = None
+    # {nombre del campo: valor}; el nombre puede ser uno existente ("Material") o uno nuevo.
+    atributos: dict[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)], _texto(100)] = Field(
+        default_factory=dict, max_length=20
+    )
     descuento: int = Field(default=0, ge=0)
     items: list[ItemNuevo] = Field(min_length=1, max_length=300)
 

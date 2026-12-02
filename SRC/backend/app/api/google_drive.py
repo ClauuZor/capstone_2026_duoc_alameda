@@ -23,7 +23,9 @@ from app.models.integracion_google_drive import IntegracionGoogleDrive
 from app.models.oauth_estado import OAuthEstado
 from app.models.usuario import Usuario
 from app.schemas.ingesta import AutorizacionDrive, CarpetaDrive, EstadoDrive
+from app.services import drive
 from app.services.drive import crear_flow
+from app.services.ingesta import IngestaNoDisponible, refresh_token_empresa
 
 log = logging.getLogger(__name__)
 
@@ -45,6 +47,7 @@ def _estado(db, usuario: Usuario) -> EstadoDrive:
         carpeta_configurada=bool(carpeta),
         carpeta_id=carpeta,
         fecha_conexion=integracion.fecha_conexion if integracion else None,
+        cuenta_google=integracion.cuenta_google if integracion else None,
     )
 
 
@@ -66,6 +69,18 @@ def definir_carpeta(datos: CarpetaDrive, db: Db, usuario: UsuarioActual):
     carpeta = extraer_id_carpeta(datos.carpeta)
     if carpeta is None:
         raise HTTPException(status_code=422, detail="No es un ID ni un enlace válido de carpeta de Google Drive")
+    # Si ya hay una cuenta conectada, se comprueba que vea la carpeta: así el error aparece al guardar
+    # y no como una sincronización con "0 PDF".
+    try:
+        servicio = drive.servicio_drive(refresh_token_empresa(db, usuario.empresa_id))
+        drive.verificar_carpeta(servicio, carpeta)
+    except IngestaNoDisponible:
+        pass  # aún sin conectar: se comprueba al sincronizar
+    except drive.CarpetaInaccesible as e:
+        integracion = db.scalar(select(IntegracionGoogleDrive).where(IntegracionGoogleDrive.empresa_id == usuario.empresa_id))
+        raise HTTPException(status_code=422, detail=drive.mensaje_carpeta(str(e), integracion.cuenta_google if integracion else None))
+    except Exception:
+        log.warning("No se pudo comprobar la carpeta %s (empresa %s)", carpeta, usuario.empresa_id, exc_info=True)
     usuario.empresa.google_drive_folder_id = carpeta
     db.commit()
     db.refresh(usuario)
@@ -135,6 +150,11 @@ def google_callback(
         integracion = IntegracionGoogleDrive(empresa_id=empresa_id, refresh_token_encrypted="")
         db.add(integracion)
     integracion.refresh_token_encrypted = cifrar(refresh_token)
+    try:
+        integracion.cuenta_google = drive.cuenta_conectada(drive.servicio_drive(refresh_token))
+    except Exception:
+        log.warning("No se pudo leer la cuenta de Google conectada (empresa %s)", empresa_id, exc_info=True)
+        integracion.cuenta_google = None
     integracion.activa = True
     integracion.fecha_conexion = datetime.now(timezone.utc)
     db.commit()

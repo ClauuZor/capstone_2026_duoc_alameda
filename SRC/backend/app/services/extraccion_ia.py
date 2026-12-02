@@ -37,12 +37,13 @@ from app.services.extraccion import (
     medidas_en_metros,
     normalizar_rut,
 )
+from app.services.etiquetas import normalizar, unir_atributos
 
 log = logging.getLogger(__name__)
 
 METODO_IA = "ia"
 
-INSTRUCCIONES = """Extraes datos de cotizaciones comerciales en PDF de una empresa chilena de ventanas, vidrios y aluminio.
+INSTRUCCIONES = """Extraes datos de cotizaciones comerciales en PDF de empresas chilenas de cualquier rubro.
 
 Reglas:
 - Copia los datos tal como aparecen en el documento; no inventes nada. Si un texto no está, usa "" (cadena vacía); si un monto no está, usa null.
@@ -51,7 +52,7 @@ Reglas:
 - "cliente_nombre": la persona o empresa a quien va dirigida la cotización (aparece como "Señores", "At.", "NOMBRE" o "Cliente"). Nunca el nombre de la empresa que emite la cotización ni el del vendedor.
 - Montos en pesos chilenos como enteros, sin puntos ni símbolos. "monto_neto" es el valor neto final (después de descuentos), "iva" el IVA y "total" el total a pagar.
 - "items": cada fila de la tabla de productos y servicios con cantidad, descripción, precio unitario y total de la línea. Omite filas sin precio.
-- "vendedor": quien firma la cotización por parte de la empresa emisora.
+- "atributos": las características de la venta que sirvan para agrupar cotizaciones según el rubro, como pares {"campo", "valor"}: por ejemplo Material, Color, Modelo, Tipo de cliente, Comuna, Vendedor (quien firma por la empresa emisora) o Forma de pago. Usa como "campo" el nombre de la etiqueta del documento (si la empresa ya usa un nombre para ese dato, ese mismo) y como "valor" un dato corto (máximo 60 caracteres). No incluyas número, fechas, cliente, RUT, teléfono, correo, dirección, proyecto, montos ni notas largas. Máximo 12 pares.
 - "es_cotizacion": false si el documento no es una cotización (por ejemplo, una factura, un plano o un documento en blanco)."""
 
 # La API admite hasta 16 campos con tipos unión (p. ej. nulos) por esquema: los textos que faltan
@@ -70,11 +71,17 @@ ESQUEMA = {
         "cliente_rut": _TEXTO,
         "cliente_telefono": _TEXTO,
         "cliente_email": _TEXTO,
-        "tipo_cliente": _TEXTO,
-        "comuna": _TEXTO,
         "direccion": _TEXTO,
         "proyecto": _TEXTO,
-        "vendedor": _TEXTO,
+        "atributos": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"campo": {"type": "string"}, "valor": {"type": "string"}},
+                "required": ["campo", "valor"],
+                "additionalProperties": False,
+            },
+        },
         "monto_neto": _ENTERO,
         "iva": _ENTERO,
         "total": _ENTERO,
@@ -97,8 +104,8 @@ ESQUEMA = {
     },
     "required": [
         "es_cotizacion", "numero", "fecha", "fecha_vencimiento", "cliente_nombre", "cliente_rut",
-        "cliente_telefono", "cliente_email", "tipo_cliente", "comuna", "direccion", "proyecto",
-        "vendedor", "monto_neto", "iva", "total", "descuento", "items",
+        "cliente_telefono", "cliente_email", "direccion", "proyecto", "atributos",
+        "monto_neto", "iva", "total", "descuento", "items",
     ],
     "additionalProperties": False,
 }
@@ -112,6 +119,11 @@ class ItemIA(BaseModel):
     subtotal: int
 
 
+class AtributoIA(BaseModel):
+    campo: str
+    valor: str
+
+
 class CotizacionIA(BaseModel):
     """Lo que responde el modelo, validado contra ESQUEMA."""
 
@@ -123,11 +135,9 @@ class CotizacionIA(BaseModel):
     cliente_rut: str | None
     cliente_telefono: str | None
     cliente_email: str | None
-    tipo_cliente: str | None
-    comuna: str | None
     direccion: str | None
     proyecto: str | None
-    vendedor: str | None
+    atributos: list[AtributoIA] = []
     monto_neto: int | None
     iva: int | None
     total: int | None
@@ -152,9 +162,17 @@ def _cliente_anthropic():
         return _cliente
 
 
-def consultar_modelo(contenido_pdf: bytes) -> CotizacionIA:
-    """Envía el PDF a Claude y devuelve la respuesta validada. Lanza ExtraccionError si no se pudo."""
+def consultar_modelo(contenido_pdf: bytes, campos_conocidos: list[str] | None = None) -> CotizacionIA:
+    """Envía el PDF a Claude y devuelve la respuesta validada. Lanza ExtraccionError si no se pudo.
+
+    `campos_conocidos`: nombres de los atributos que la empresa ya usa, para que la IA los reutilice
+    y los filtros no se dividan en "Ejecutivo" y "Vendedor".
+    """
     import anthropic
+
+    pedido = "Extrae los datos de esta cotización."
+    if campos_conocidos:
+        pedido += " Campos que esta empresa ya usa en sus atributos: " + ", ".join(campos_conocidos[:30]) + "."
 
     try:
         respuesta = _cliente_anthropic().beta.messages.create(
@@ -177,7 +195,7 @@ def consultar_modelo(contenido_pdf: bytes) -> CotizacionIA:
                                 "data": base64.standard_b64encode(contenido_pdf).decode("ascii"),
                             },
                         },
-                        {"type": "text", "text": "Extrae los datos de esta cotización."},
+                        {"type": "text", "text": pedido},
                     ],
                 }
             ],
@@ -301,26 +319,47 @@ def a_datos(ia: CotizacionIA, rut_empresa: str | None = None, nombre_archivo: st
         items=items,
         metodo=METODO_IA,
         fecha_vencimiento=_fecha(ia.fecha_vencimiento),
-        tipo_cliente=(ia.tipo_cliente or "").strip().upper() or None,
-        comuna=limpiar_comuna(ia.comuna),
         direccion=(ia.direccion or None),
         proyecto=(ia.proyecto or None),
-        vendedor=_vendedor(ia.vendedor),
         descuento=max(0, a_clp(Decimal(ia.descuento or 0))),
         cliente_telefono=(ia.cliente_telefono or None),
         cliente_email=(ia.cliente_email.lower() if ia.cliente_email and "@" in ia.cliente_email else None),
     )
-    # Material, color y vidrio con las mismas reglas que el resto de las cotizaciones.
-    descripciones = " ".join(i.descripcion for i in items if not i.es_servicio)
-    datos.material = _primero([datos.proyecto, descripciones], MATERIALES)
-    datos.vidrio = _primero([datos.proyecto, descripciones], VIDRIOS)
-    datos.color = _primero([datos.proyecto, descripciones], [(rf"\b{re.escape(c)}\b", _titulo(c)) for c in COLORES])
+    datos.atributos = atributos_de(ia, items)
     return datos
+
+
+def atributos_de(ia: CotizacionIA, items: list[ItemExtraido]) -> dict[str, str]:
+    """Los atributos que informó la IA, con los mismos formatos que las reglas. Material, color y
+    vidrio se detectan además con las reglas del rubro vidrios y aluminio (si no aplican, no aparecen)."""
+    de_ia: dict[str, str | None] = {}
+    for par in ia.atributos:
+        normal = normalizar(par.campo)
+        if normal is None:
+            continue
+        clave = normal[0]
+        valor = par.valor
+        if clave == "vendedor":
+            valor = _vendedor(valor)
+        elif clave == "comuna":
+            valor = limpiar_comuna(valor)
+        elif clave == "tipo_de_cliente":
+            valor = _titulo(valor)
+        de_ia[par.campo] = valor
+
+    descripciones = " ".join(i.descripcion for i in items if not i.es_servicio)
+    reglas = {
+        "Material": _primero([ia.proyecto, descripciones], MATERIALES),
+        "Vidrio": _primero([ia.proyecto, descripciones], VIDRIOS),
+        "Color": _primero([ia.proyecto, descripciones], [(rf"\b{re.escape(c)}\b", _titulo(c)) for c in COLORES]),
+    }
+    # Lo que leyó la IA en el documento tiene prioridad sobre lo deducido de las descripciones.
+    return unir_atributos(de_ia, reglas)
 
 
 # --------------------------------------------------------------------------- comparación de duplicados
 
-INSTRUCCIONES_COMPARACION = """Comparas dos cotizaciones en PDF de una empresa chilena de ventanas, vidrios y aluminio que tienen el mismo número.
+INSTRUCCIONES_COMPARACION = """Comparas dos cotizaciones en PDF de una empresa chilena que tienen el mismo número.
 El documento A es el que ya está registrado; el B se marcó como posible duplicado.
 
 Elige un veredicto:
@@ -398,7 +437,12 @@ def comparar_con_ia(pdf_registrado: bytes, pdf_nuevo: bytes) -> ComparacionIA:
         raise ExtraccionError("La respuesta de la IA no tiene el formato esperado") from e
 
 
-def extraer_con_ia(contenido_pdf: bytes, rut_empresa: str | None = None, nombre_archivo: str | None = None) -> DatosCotizacion:
+def extraer_con_ia(
+    contenido_pdf: bytes,
+    rut_empresa: str | None = None,
+    nombre_archivo: str | None = None,
+    campos_conocidos: list[str] | None = None,
+) -> DatosCotizacion:
     if not settings.ia_disponible:
         raise ExtraccionError("El respaldo con IA no está configurado")
-    return a_datos(consultar_modelo(contenido_pdf), rut_empresa, nombre_archivo)
+    return a_datos(consultar_modelo(contenido_pdf, campos_conocidos), rut_empresa, nombre_archivo)

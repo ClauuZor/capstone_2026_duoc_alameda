@@ -22,11 +22,15 @@ def respuesta(**cambios) -> CotizacionIA:
         cliente_rut="12.345.678-5",
         cliente_telefono="912345678",
         cliente_email="ANA@CORREO.CL",
-        tipo_cliente="particular",
-        comuna="ÑUÑOA, R.M.",
         direccion=None,
         proyecto="PVC, NOGAL, TERMOPANEL",
-        vendedor="Luis Soto Rojas",
+        atributos=[
+            {"campo": "TIPO", "valor": "particular"},
+            {"campo": "Comuna", "valor": "ÑUÑOA, R.M."},
+            {"campo": "Ejecutivo", "valor": "Luis Soto Rojas"},
+            {"campo": "Forma de pago", "valor": "Contado"},
+            {"campo": "Teléfono", "valor": "912345678"},  # no es un atributo: se descarta
+        ],
         monto_neto=500000,
         iva=95000,
         total=595000,
@@ -46,8 +50,18 @@ def test_convierte_y_normaliza_como_las_reglas():
     assert (d.metodo, d.numero, d.fecha, d.cliente_rut) == ("ia", "04963-2024", date(2024, 6, 10), "12.345.678-5")
     assert d.fecha_vencimiento == date(2024, 6, 25)
     assert (d.monto_neto, d.iva, d.total) == (500000, 95000, 595000)
-    assert (d.tipo_cliente, d.comuna, d.vendedor, d.cliente_email) == ("PARTICULAR", "Ñuñoa", "Luis Soto R.", "ana@correo.cl")
-    assert (d.material, d.color, d.vidrio) == ("PVC", "Nogal", "Termopanel")
+    assert d.cliente_email == "ana@correo.cl"
+    # Mismos formatos que las reglas: alias unificados (TIPO, Ejecutivo), comuna limpia, vendedor con inicial,
+    # y material, color y vidrio deducidos del proyecto.
+    assert d.atributos == {
+        "Tipo de cliente": "Particular",
+        "Comuna": "Ñuñoa",
+        "Vendedor": "Luis Soto R.",
+        "Forma de pago": "Contado",
+        "Material": "PVC",
+        "Vidrio": "Termopanel",
+        "Color": "Nogal",
+    }
     v01, traslado = d.items  # la fila sin precio se descarta
     assert (v01.denominacion, v01.categoria, v01.m2) == ("V01", "Corredera", Decimal("3.60"))
     assert (traslado.categoria, traslado.es_servicio) == ("Instalación", True)
@@ -76,8 +90,23 @@ def test_sin_numero_en_el_pdf_usa_el_del_nombre_del_archivo():
 
 
 def test_textos_vacios_cuentan_como_faltantes():
-    d = a_datos(respuesta(fecha_vencimiento="", cliente_rut="", comuna="", tipo_cliente="", vendedor=""))
-    assert (d.fecha_vencimiento, d.cliente_rut, d.comuna, d.tipo_cliente, d.vendedor) == (None, None, None, None, None)
+    d = a_datos(respuesta(fecha_vencimiento="", cliente_rut="", proyecto="", atributos=[{"campo": "Comuna", "valor": ""}]))
+    assert (d.fecha_vencimiento, d.cliente_rut, d.proyecto) == (None, None, None)
+    assert "Comuna" not in d.atributos
+
+
+def test_otro_rubro_usa_los_campos_que_informa_la_ia():
+    d = a_datos(
+        respuesta(
+            proyecto="Habilitación oficina",
+            items=[{"cantidad": 3, "descripcion": "Silla ergonómica malla", "unidad": "un", "precio_unitario": 100000, "subtotal": 300000},
+                   {"cantidad": 1, "descripcion": "Escritorio en L", "unidad": "un", "precio_unitario": 200000, "subtotal": 200000}],
+            atributos=[{"campo": "Línea", "valor": "Ejecutiva"}, {"campo": "Terminación", "valor": "Negro"}],
+        )
+    )
+    # Sin reglas del rubro vidrios que apliquen, solo quedan los campos del documento.
+    assert d.atributos == {"Línea": "Ejecutiva", "Terminación": "Negro"}
+    assert [i.categoria for i in d.items] == ["Silla", "Escritorio"]
 
 
 def test_rechaza_documentos_que_no_son_cotizaciones():
@@ -94,7 +123,7 @@ def ia_simulada(monkeypatch):
     """Reemplaza la llamada a la API y cuenta cuántas veces se usa."""
     llamadas = []
 
-    def falsa(contenido):
+    def falsa(contenido, campos_conocidos=None):
         llamadas.append(len(contenido))
         return respuesta()
 

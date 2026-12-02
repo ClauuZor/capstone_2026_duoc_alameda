@@ -245,11 +245,19 @@ e-MAIL: VENTAS@TALLER.CL"""
 
 def test_atributos_formato_2025():
     d = extraer_cotizacion(TEXTO_FORMATO_2025_COMPLETO)
-    assert (d.tipo_cliente, d.comuna, d.cliente_telefono, d.cliente_email) == ("PARTICULAR", "Pedro Aguirre Cerda", "964729518", None)
+    assert (d.cliente_telefono, d.cliente_email) == ("964729518", None)
     assert d.proyecto == "PVC, BLANCO, TERMOPANEL"
-    assert (d.material, d.color, d.vidrio) == ("PVC", "Blanco", "Termopanel")  # no "Templado" de la tabla de plazos
     assert d.fecha_vencimiento == date(2025, 10, 3)
-    assert d.vendedor == "Ana Pérez S."  # nombre, apellido e inicial: unifica variantes de la firma
+    # Sin "Templado" de la tabla de plazos; vendedor con nombre, apellido e inicial (unifica variantes de la firma).
+    # "TIPO" y "PROYECTO" del encabezado no se repiten como campos genéricos.
+    assert d.atributos == {
+        "Tipo de cliente": "Particular",
+        "Comuna": "Pedro Aguirre Cerda",
+        "Vendedor": "Ana Pérez S.",
+        "Material": "PVC",
+        "Vidrio": "Termopanel",
+        "Color": "Blanco",
+    }
     assert (d.monto_neto, d.descuento) == (764000, 40000)
     v01, v02, traslado = d.items
     assert (v01.denominacion, v01.descripcion, v01.categoria, v01.ancho_m, v01.alto_m, v01.m2) == (
@@ -266,7 +274,7 @@ def test_atributos_formato_2020():
 Luisa Morales T.
 +569 56 58 53 27"""
     d = extraer_cotizacion(texto)
-    assert (d.material, d.color, d.vidrio, d.vendedor) == ("Aluminio", "Titanio", "Monolítico", "Luisa Morales T.")
+    assert d.atributos == {"Vendedor": "Luisa Morales T.", "Material": "Aluminio", "Vidrio": "Monolítico", "Color": "Titanio"}
     assert d.fecha_vencimiento == date(2020, 3, 13)  # 27-02-2020 + 15 días de validez
     assert d.descuento == 10000
     assert d.items[0].ancho_m == Decimal("1.090")  # "1.09 x 1.02" está en metros
@@ -297,3 +305,35 @@ def test_cliente_sin_nombre_no_toma_el_de_la_empresa():
 def test_archivo_que_no_es_pdf():
     with pytest.raises(ExtraccionError, match="PDF"):
         extraer_texto_pdf(b"esto no es un pdf")
+
+
+TEXTO_OTRO_RUBRO = """MUEBLES DEL SUR SPA
+RUT: 76.543.210-3
+COTIZACIÓN N° 1450
+Fecha de emisión: 10/03/2026
+Cliente: Oficinas Andinas Ltda.          RUT: 77.581.952-9
+MODELO: Escritorio Nórdico      FORMA DE PAGO: 50% anticipo
+Terminación: Roble natural
+COMUNA: Providencia TELÉFONO: 9 1234 5678
+EJECUTIVO: Juan Soto
+Cant. Descripción Precio Total
+4 Escritorio melamina 120x60 189.000 756.000
+2 Suministro cajonera rodante 3 cajones 95.000 190.000
+Neto $ 946.000
+IVA $ 179.740
+Total $ 1.125.740"""
+
+
+def test_otro_rubro_adapta_campos_y_categorias():
+    """Una empresa de otro rubro: los campos salen de las etiquetas del PDF, sin configurarlos."""
+    d = extraer_cotizacion(TEXTO_OTRO_RUBRO, "76.543.210-3")
+    assert (d.numero, d.cliente_nombre, d.cliente_rut, d.total) == ("1450", "Oficinas Andinas Ltda", "77.581.952-9", 1125740)
+    assert d.atributos == {
+        "Modelo": "Escritorio Nórdico",
+        "Forma de pago": "50% anticipo",
+        "Terminación": "Roble natural",
+        "Comuna": "Providencia",
+        "Vendedor": "Juan Soto",  # "EJECUTIVO" es el mismo campo que "Vendedor"
+    }
+    # Categoría genérica: la palabra que nombra el producto, saltando "Suministro".
+    assert [i.categoria for i in d.items] == ["Escritorio", "Cajonera"]

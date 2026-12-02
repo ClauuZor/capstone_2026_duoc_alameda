@@ -1,16 +1,18 @@
 import logging
 import unicodedata
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, field
 from typing import Annotated, Literal
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy import extract, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import joinedload, selectinload
 
 from app.api import mapeo
 from app.api.deps import Db, UsuarioActual
+from app.models.campo_cotizacion import CampoCotizacion
 from app.models.cliente import Cliente
 from app.models.cotizacion import Cotizacion
 from app.models.item_cotizacion import ItemCotizacion
@@ -22,24 +24,43 @@ from app.services.pdf_cotizacion import generar_pdf
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/cotizaciones", tags=["Cotizaciones"])
 
-Texto = Annotated[str | None, Query(max_length=100)]
+# Parámetros con significado propio; cualquier otro es un filtro por atributo (?material=PVC).
+PARAMETROS_FIJOS = {
+    "cliente_id", "anio", "q", "monto_min", "monto_max", "page", "page_size",
+    "dimension", "limite", "granularidad", "version",
+}
+CLAVE_ATRIBUTO = re.compile(r"[a-z0-9_]{1,40}")
 
 
 @dataclass
 class Filtros:
-    """Filtros comunes del listado y de las métricas (parámetros de consulta)."""
+    """Filtros comunes del listado y de las métricas."""
 
-    cliente_id: Annotated[int | None, Query(gt=0)] = None
-    anio: Annotated[int | None, Query(ge=2000, le=2100)] = None
-    material: Texto = None
-    color: Texto = None
-    vidrio: Texto = None
-    comuna: Texto = None
-    vendedor: Texto = None
-    tipo_cliente: Texto = None
+    cliente_id: int | None = None
+    anio: int | None = None
+    # {clave: valor}; las claves válidas dependen de cada empresa (GET /metricas/campos).
+    atributos: dict[str, str] = field(default_factory=dict)
 
 
-FiltrosDep = Annotated[Filtros, Depends()]
+def leer_filtros(
+    request: Request,
+    cliente_id: Annotated[int | None, Query(gt=0)] = None,
+    anio: Annotated[int | None, Query(ge=2000, le=2100)] = None,
+) -> Filtros:
+    """Cliente, año y filtros por atributo. Los atributos dependen del rubro de cada empresa, así
+    que no se declaran uno por uno: cualquier parámetro que no sea fijo, como `?material=PVC` o
+    `?modelo=Nórdico`, filtra por ese campo (hasta 10 a la vez)."""
+    atributos = {
+        clave: valor[:100]
+        for clave, valor in request.query_params.items()
+        if clave not in PARAMETROS_FIJOS and CLAVE_ATRIBUTO.fullmatch(clave) and valor
+    }
+    if len(atributos) > 10:
+        raise HTTPException(status_code=422, detail="Se admiten hasta 10 filtros por atributo")
+    return Filtros(cliente_id=cliente_id, anio=anio, atributos=atributos)
+
+
+FiltrosDep = Annotated[Filtros, Depends(leer_filtros)]
 
 
 def filtrar_cotizaciones(stmt, empresa_id: int, filtros: Filtros | None = None):
@@ -51,10 +72,9 @@ def filtrar_cotizaciones(stmt, empresa_id: int, filtros: Filtros | None = None):
         stmt = stmt.where(Cotizacion.cliente_id == filtros.cliente_id)
     if filtros.anio is not None:
         stmt = stmt.where(extract("year", Cotizacion.fecha) == filtros.anio)
-    for atributo in mapeo.ATRIBUTOS:
-        valor = getattr(filtros, atributo)
-        if valor:
-            stmt = stmt.where(getattr(Cotizacion, atributo) == valor)
+    if filtros.atributos:
+        # "atributos @> {...}": usa el índice GIN.
+        stmt = stmt.where(Cotizacion.atributos.contains(filtros.atributos))
     return stmt
 
 
@@ -197,5 +217,8 @@ def descargar_pdf(
                 if version == "original":
                     raise HTTPException(status_code=502, detail="No se pudo descargar el PDF desde Google Drive")
 
-    contenido = generar_pdf(cotizacion, usuario.empresa)
+    etiquetas = dict(
+        db.execute(select(CampoCotizacion.clave, CampoCotizacion.etiqueta).where(CampoCotizacion.empresa_id == usuario.empresa_id)).all()
+    )
+    contenido = generar_pdf(cotizacion, usuario.empresa, etiquetas)
     return _adjunto(contenido, f"Cotizacion {cotizacion.numero}.pdf")

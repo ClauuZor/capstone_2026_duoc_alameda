@@ -23,9 +23,6 @@ def cliente_resumen(cliente: Cliente) -> ClienteResumen:
     return ClienteResumen(id=cliente.id, nombre=cliente.nombre, rut=cliente.rut)
 
 
-ATRIBUTOS = ("tipo_cliente", "comuna", "material", "color", "vidrio", "vendedor")
-
-
 def cotizacion_resumen(cotizacion: Cotizacion, cantidad_items: int) -> CotizacionResumen:
     return CotizacionResumen(
         id=cotizacion.id,
@@ -37,7 +34,7 @@ def cotizacion_resumen(cotizacion: Cotizacion, cantidad_items: int) -> Cotizacio
         iva=clp(cotizacion.iva),
         total=clp(cotizacion.total),
         descuento=clp(cotizacion.descuento),
-        **{a: getattr(cotizacion, a) for a in ATRIBUTOS},
+        atributos=cotizacion.atributos or {},
     )
 
 

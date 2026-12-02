@@ -6,6 +6,7 @@ from io import BytesIO
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import Flow
 from googleapiclient.discovery import build
+from googleapiclient.errors import HttpError
 from googleapiclient.http import MediaIoBaseDownload
 
 from app.core.config import settings
@@ -46,6 +47,49 @@ def servicio_drive(refresh_token: str):
         scopes=SCOPES,
     )
     return build("drive", "v3", credentials=credenciales, cache_discovery=False)
+
+
+class CarpetaInaccesible(Exception):
+    """La cuenta conectada no ve la carpeta (no existe, no está compartida, está en la papelera o no es carpeta)."""
+
+
+def cuenta_conectada(servicio) -> str | None:
+    """Correo de la cuenta de Google con la que se conectó la empresa."""
+    return servicio.about().get(fields="user(emailAddress)").execute(num_retries=REINTENTOS).get("user", {}).get("emailAddress")
+
+
+def verificar_carpeta(servicio, folder_id: str) -> str:
+    """Devuelve el nombre de la carpeta. Lanza CarpetaInaccesible si la cuenta conectada no puede leerla.
+
+    Sin esta comprobación, una carpeta inaccesible se ve igual que una vacía ("0 PDF").
+    """
+    try:
+        meta = (
+            servicio.files()
+            .get(fileId=folder_id, fields="name, mimeType, trashed", supportsAllDrives=True)
+            .execute(num_retries=REINTENTOS)
+        )
+    except HttpError as e:
+        if e.resp.status in (403, 404):
+            raise CarpetaInaccesible("no_encontrada") from e
+        raise
+    if meta.get("trashed"):
+        raise CarpetaInaccesible("en_papelera")
+    if meta.get("mimeType") != "application/vnd.google-apps.folder":
+        raise CarpetaInaccesible("no_es_carpeta")
+    return meta.get("name", "")
+
+
+def mensaje_carpeta(motivo: str, cuenta: str | None) -> str:
+    quien = f"La cuenta de Google conectada ({cuenta})" if cuenta else "La cuenta de Google conectada"
+    if motivo == "en_papelera":
+        return "La carpeta está en la papelera de Google Drive. Restáurala o elige otra."
+    if motivo == "no_es_carpeta":
+        return "El enlace no corresponde a una carpeta de Google Drive: abre la carpeta y copia la dirección del navegador."
+    return (
+        f"{quien} no tiene acceso a esa carpeta. Compártela con esa cuenta desde Google Drive, "
+        "o usa «Volver a conectar» con la cuenta dueña de la carpeta."
+    )
 
 
 def listar_pdfs(servicio, folder_id: str) -> list[dict]:

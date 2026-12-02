@@ -89,10 +89,9 @@ def _encabezado(cotizacion: Cotizacion, empresa: Empresa) -> Table:
     return tabla
 
 
-def _datos(cotizacion: Cotizacion) -> Table:
-    """Cliente y proyecto. "Cliente:" va solo en su fila para que la extracción lo lea limpio."""
+def _datos(cotizacion: Cotizacion, etiquetas: dict[str, str]) -> Table:
+    """Cliente, proyecto y atributos del rubro. "Cliente:" va solo en su fila para que la extracción lo lea limpio."""
     c = cotizacion.cliente
-    tipo = cotizacion.tipo_cliente.capitalize() if cotizacion.tipo_cliente else None
     filas: list[list] = []
     unir: list[tuple] = []
 
@@ -101,22 +100,25 @@ def _datos(cotizacion: Cotizacion) -> Table:
         unir.append(("SPAN", (1, len(filas)), (3, len(filas))))
         filas.append([_p(etiqueta, "etiqueta"), _p(valor), "", ""])
 
-    def pares(*lista):
-        for (e1, v1), (e2, v2) in lista:
-            if v1 or v2:
-                filas.append([_p(e1, "etiqueta"), _p(v1), _p(e2, "etiqueta"), _p(v2)])
+    def pares(lista: list[tuple[str, str | None]]):
+        """De a dos por fila; se omiten los vacíos."""
+        con_valor = [(e, v) for e, v in lista if v]
+        for i in range(0, len(con_valor), 2):
+            (e1, v1), (e2, v2) = con_valor[i], (con_valor[i + 1] if i + 1 < len(con_valor) else ("", None))
+            filas.append([_p(e1, "etiqueta"), _p(v1), _p(e2, "etiqueta") if e2 else "", _p(v2) if e2 else ""])
 
     ancha("Cliente:", c.nombre)
-    pares((("RUT:", c.rut), ("Teléfono:", c.telefono)), (("Correo:", c.email), ("Tipo de cliente:", tipo)))
+    pares([("RUT:", c.rut), ("Teléfono:", c.telefono), ("Correo:", c.email)])
     if cotizacion.proyecto:
         ancha("Proyecto:", cotizacion.proyecto)
+    # Los atributos de la cotización con su nombre legible ("Material:", "Modelo:"…), según el rubro.
+    atributos = cotizacion.atributos or {}
     pares(
-        (("Dirección:", cotizacion.direccion), ("Comuna:", cotizacion.comuna)),
-        (("Material:", cotizacion.material), ("Color:", cotizacion.color)),
-        (("Vidrio:", cotizacion.vidrio), ("Vendedor:", cotizacion.vendedor)),
+        [("Dirección:", cotizacion.direccion)]
+        + [(f"{etiquetas.get(clave) or clave.replace('_', ' ').capitalize()}:", valor) for clave, valor in atributos.items()]
     )
 
-    tabla = Table(filas, colWidths=["14%", "38%", "16%", "32%"])
+    tabla = Table(filas, colWidths=["19%", "31%", "19%", "31%"])
     tabla.setStyle(
         TableStyle(
             [
@@ -203,7 +205,8 @@ def _totales(cotizacion: Cotizacion) -> Table:
     return tabla
 
 
-def generar_pdf(cotizacion: Cotizacion, empresa: Empresa) -> bytes:
+def generar_pdf(cotizacion: Cotizacion, empresa: Empresa, etiquetas: dict[str, str] | None = None) -> bytes:
+    """`etiquetas`: nombre legible de cada atributo ({"tipo_de_cliente": "Tipo de cliente"})."""
     buffer = BytesIO()
     generado = datetime.now().strftime("%d/%m/%Y %H:%M")
 
@@ -233,7 +236,7 @@ def generar_pdf(cotizacion: Cotizacion, empresa: Empresa) -> bytes:
     contenido = [
         _encabezado(cotizacion, empresa),
         Spacer(1, 8),
-        _datos(cotizacion),
+        _datos(cotizacion, etiquetas or {}),
         Paragraph("Detalle", ESTILOS["seccion"]),
         _items(cotizacion),
         Spacer(1, 8),

@@ -9,7 +9,8 @@ from app.api.deps import Db, UsuarioActual
 from app.models.cliente import Cliente
 from app.models.cotizacion import Cotizacion
 from app.models.item_cotizacion import ItemCotizacion
-from app.schemas.metricas import MetricaDistribucion, MetricaPeriodo, MetricasResumen, OpcionesFiltro
+from app.schemas.metricas import CampoDetectado, MetricaDistribucion, MetricaPeriodo, MetricasResumen
+from app.services.atributos import perfil_campos
 
 router = APIRouter(prefix="/metricas", tags=["Métricas"])
 
@@ -85,7 +86,13 @@ def por_periodo(db: Db, usuario: UsuarioActual, filtros: FiltrosDep, granularida
     return resultado
 
 
-Dimension = Literal["material", "color", "vidrio", "comuna", "vendedor", "tipo_cliente", "cliente", "producto"]
+@router.get("/campos", response_model=list[CampoDetectado])
+def campos(db: Db, usuario: UsuarioActual):
+    """Atributos de las cotizaciones de la empresa, detectados al extraer (se adaptan a su rubro).
+
+    El frontend arma con ellos los filtros, los gráficos del resumen y el formulario.
+    """
+    return [CampoDetectado.model_validate(p, from_attributes=True) for p in perfil_campos(db, usuario.empresa_id)]
 
 
 @router.get("/distribucion", response_model=list[MetricaDistribucion])
@@ -93,12 +100,13 @@ def distribucion(
     db: Db,
     usuario: UsuarioActual,
     filtros: FiltrosDep,
-    dimension: Dimension,
+    dimension: Annotated[str, Query(pattern=r"^[a-z0-9_]{1,40}$")],
     limite: Annotated[int, Query(ge=1, le=50)] = 10,
 ):
-    """Cotizaciones y monto neto agrupados por un atributo, de mayor a menor monto.
+    """Cotizaciones y monto neto agrupados de mayor a menor monto.
 
-    `producto` agrupa los ítems por categoría (sin servicios): cantidad = unidades, monto = suma de subtotales.
+    `dimension`: `cliente`, `producto` (ítems por categoría, sin servicios: cantidad = unidades,
+    monto = suma de subtotales) o la clave de cualquier atributo de GET /metricas/campos.
     """
     if dimension == "producto":
         clave = ItemCotizacion.categoria
@@ -108,7 +116,7 @@ def distribucion(
             .where(ItemCotizacion.es_servicio.is_(False), clave.is_not(None))
         )
     else:
-        clave = Cliente.nombre if dimension == "cliente" else getattr(Cotizacion, dimension)
+        clave = Cliente.nombre if dimension == "cliente" else Cotizacion.atributos[dimension].astext
         stmt = select(clave, func.count(Cotizacion.id), func.coalesce(func.sum(Cotizacion.subtotal), 0)).where(clave.is_not(None))
         if dimension == "cliente":
             stmt = stmt.join(Cliente, Cliente.id == Cotizacion.cliente_id)
@@ -118,18 +126,3 @@ def distribucion(
     filas = db.execute(stmt.group_by(clave).order_by(monto.desc(), clave).limit(limite)).all()
     return [MetricaDistribucion(clave=c, cantidad=int(n), monto_neto=mapeo.clp(m)) for c, n, m in filas]
 
-
-@router.get("/opciones", response_model=OpcionesFiltro)
-def opciones(db: Db, usuario: UsuarioActual):
-    """Valores para los filtros por atributo (las comunas, solo las 60 más frecuentes)."""
-    resultado = {}
-    for atributo in mapeo.ATRIBUTOS:
-        columna = getattr(Cotizacion, atributo)
-        resultado[atributo] = db.scalars(
-            select(columna)
-            .where(Cotizacion.empresa_id == usuario.empresa_id, columna.is_not(None))
-            .group_by(columna)
-            .order_by(func.count().desc(), columna)
-            .limit(60 if atributo == "comuna" else 30)
-        ).all()
-    return OpcionesFiltro(**resultado)

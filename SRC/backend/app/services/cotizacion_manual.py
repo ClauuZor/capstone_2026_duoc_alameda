@@ -10,10 +10,9 @@ from app.models.cliente import Cliente
 from app.models.cotizacion import Cotizacion
 from app.models.item_cotizacion import ItemCotizacion
 from app.schemas.cotizacion import ClienteNuevo, CotizacionNueva
+from app.services.atributos import preparar
+from app.services.etiquetas import normalizar
 from app.services.extraccion import TASA_IVA, a_clp, categoria_item, limpiar_comuna
-from app.services.ingesta import _canonizar
-
-ATRIBUTOS = ("tipo_cliente", "comuna", "material", "color", "vidrio", "vendedor")
 
 
 class CotizacionInvalida(ValueError):
@@ -59,6 +58,12 @@ def _cliente(db: Session, empresa_id: int, datos: ClienteNuevo) -> Cliente:
     return cliente
 
 
+def _formato(etiqueta: str, valor: str | None) -> str | None:
+    """La comuna se limpia igual que al extraer ("ñuñoa, R.M." -> "Ñuñoa")."""
+    normal = normalizar(etiqueta)
+    return limpiar_comuna(valor) if normal and normal[0] == "comuna" else valor
+
+
 def _metros(valor: float | None) -> Decimal | None:
     return Decimal(str(valor)).quantize(Decimal("0.001")) if valor else None
 
@@ -99,12 +104,9 @@ def crear_cotizacion(db: Session, empresa_id: int, datos: CotizacionNueva) -> Co
     neto = bruto - datos.descuento
     iva = a_clp(Decimal(neto) * TASA_IVA)
 
-    atributos = {campo: getattr(datos, campo) or None for campo in ATRIBUTOS}
-    atributos["comuna"] = limpiar_comuna(atributos["comuna"])
-    if atributos["tipo_cliente"]:
-        atributos["tipo_cliente"] = atributos["tipo_cliente"].upper()
-    # Misma escritura que las ya registradas ("Maipú" y no "maipu"), para que los filtros las agrupen.
-    atributos = {campo: _canonizar(db, empresa_id, campo, valor) for campo, valor in atributos.items()}
+    # Mismos formatos que la extracción y la misma escritura que los valores ya registrados
+    # ("Maipú" y no "maipu"), para que los filtros los agrupen.
+    atributos = preparar(db, empresa_id, {etiqueta: _formato(etiqueta, valor) for etiqueta, valor in datos.atributos.items()})
 
     cotizacion = Cotizacion(
         empresa_id=empresa_id,
@@ -119,7 +121,7 @@ def crear_cotizacion(db: Session, empresa_id: int, datos: CotizacionNueva) -> Co
         proyecto=datos.proyecto or None,
         direccion=datos.direccion or None,
         items=items,
-        **atributos,
+        atributos=atributos,
     )
     db.add(cotizacion)
     db.commit()

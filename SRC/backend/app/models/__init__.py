@@ -6,6 +6,7 @@ from app.models.item_cotizacion import ItemCotizacion
 from app.models.documento import Documento, EstadoDocumento
 from app.models.integracion_google_drive import IntegracionGoogleDrive
 from app.models.oauth_estado import OAuthEstado
+from app.models.campo_cotizacion import CampoCotizacion
 
 __all__ = [
     "Empresa",
@@ -17,4 +18,5 @@ __all__ = [
     "EstadoDocumento",
     "IntegracionGoogleDrive",
     "OAuthEstado",
+    "CampoCotizacion",
 ]

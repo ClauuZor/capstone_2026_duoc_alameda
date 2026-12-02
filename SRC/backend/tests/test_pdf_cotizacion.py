@@ -27,7 +27,8 @@ def _cotizacion(**cambios) -> Cotizacion:
     datos = dict(
         numero="9521", fecha=date(2026, 11, 22), fecha_vencimiento=date(2026, 12, 7),
         subtotal=Decimal("340000"), descuento=Decimal("10000"), iva=Decimal("64600"), total=Decimal("404600"),
-        proyecto="Cambio de ventanas living", comuna="Ñuñoa", material="PVC", vidrio="Termopanel", vendedor="Ana Pérez",
+        proyecto="Cambio de ventanas living",
+        atributos={"comuna": "Ñuñoa", "material": "PVC", "vidrio": "Termopanel", "vendedor": "Ana Pérez", "tipo_de_cliente": "Particular"},
         cliente=Cliente(nombre="María José Muñoz", rut="12.345.678-5", telefono="+56 9 1234 5678"),
         items=items,
     )
@@ -37,8 +38,10 @@ def _cotizacion(**cambios) -> Cotizacion:
 
 def test_pdf_generado_se_vuelve_a_leer_con_las_reglas():
     """Si el PDF se sube a Drive, la sincronización lo lee con los mismos datos."""
-    contenido = generar_pdf(_cotizacion(), Empresa(nombre="Vidrios Demo", rut=RUT_EMPRESA))
+    contenido = generar_pdf(_cotizacion(), Empresa(nombre="Vidrios Demo", rut=RUT_EMPRESA), {"tipo_de_cliente": "Tipo de cliente"})
     assert contenido.startswith(b"%PDF")
+    texto = extraer_texto_pdf(contenido)
+    assert "Tipo de cliente:" in texto and "Material:" in texto  # atributos con su nombre legible
 
     datos = extraer_cotizacion(extraer_texto_pdf(contenido), RUT_EMPRESA)
     assert datos.numero == "9521"
@@ -51,7 +54,7 @@ def test_pdf_generado_se_vuelve_a_leer_con_las_reglas():
 def test_pdf_escapa_el_texto_del_usuario_y_soporta_datos_minimos():
     # Sin proyecto, vencimiento, descuento ni atributos; texto con "<" y "&" no rompe el PDF.
     cotizacion = _cotizacion(
-        proyecto=None, fecha_vencimiento=None, descuento=Decimal("0"), comuna=None, material=None, vidrio=None, vendedor=None,
+        proyecto=None, fecha_vencimiento=None, descuento=Decimal("0"), atributos={},
         cliente=Cliente(nombre="Cliente <sin> RUT & cía"),
     )
     texto = extraer_texto_pdf(generar_pdf(cotizacion, Empresa(nombre="Empresa & Hijos")))
