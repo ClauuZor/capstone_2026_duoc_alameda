@@ -23,6 +23,25 @@ const CATEGORIAS: [RegExp, string, boolean][] = [
 
 const pad = (n: number) => String(n).padStart(4, "0");
 
+/** {"Tipo de cliente": "Empresa"} -> {tipo_de_cliente: "Empresa"}: misma clave que el backend (sin tildes, con guiones bajos). */
+export const claveDe = (etiqueta: string) =>
+  etiqueta
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 40);
+
+function atributosDe(atributos: Record<string, string>): Record<string, string> {
+  const resultado: Record<string, string> = {};
+  for (const [etiqueta, valor] of Object.entries(atributos)) {
+    const clave = claveDe(etiqueta);
+    if (clave && valor.trim() && !(clave in resultado)) resultado[clave] = valor.trim();
+  }
+  return resultado;
+}
+
 export function siguienteNumero(): string {
   const anio = new Date().getFullYear();
   const prefijo = `COT-${anio}-`;
@@ -82,12 +101,7 @@ export function crearCotizacion(datos: CotizacionNueva): CotizacionDetalle {
     items,
     documento: { nombre_archivo: "Creada en Cotiza+", url_drive: null },
     origen: "creada",
-    tipo_cliente: datos.tipo_cliente?.toUpperCase() || null,
-    comuna: datos.comuna || null,
-    material: datos.material || null,
-    color: datos.color || null,
-    vidrio: datos.vidrio || null,
-    vendedor: datos.vendedor || null,
+    atributos: atributosDe(datos.atributos),
     proyecto: datos.proyecto || null,
     direccion: datos.direccion || null,
     fecha_vencimiento: datos.fecha_vencimiento || null,

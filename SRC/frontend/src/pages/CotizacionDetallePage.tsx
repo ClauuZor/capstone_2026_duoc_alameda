@@ -2,11 +2,12 @@ import { Link, useLocation, useParams } from "react-router-dom";
 import { BotonPdf } from "../components/BotonPdf";
 import { Encabezado } from "../components/Controles";
 import { EstadoCarga, EstadoError, EstadoVacio } from "../components/Estados";
-import { useCotizacion } from "../hooks/consultas";
+import { useCampos, useCotizacion } from "../hooks/consultas";
 import { useTitulo } from "../hooks/useTitulo";
 import { formatCLP, formatFecha, formatNumero } from "../lib/format";
 
-const capitalizar = (s: string) => s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
+/** "tipo_de_cliente" -> "Tipo de cliente", si el campo aún no tiene nombre registrado. */
+const etiquetaDeClave = (clave: string) => clave.charAt(0).toUpperCase() + clave.slice(1).replace(/_/g, " ");
 
 /** Bloque de datos etiqueta/valor; las filas sin valor no se muestran. */
 function Ficha({ titulo, filas }: { titulo: string; filas: [string, string | null | undefined][] }) {
@@ -38,6 +39,7 @@ export function CotizacionDetallePage() {
   const idNumerico = Number(id);
   const valido = Number.isInteger(idNumerico) && idNumerico > 0;
   const consulta = useCotizacion(valido ? idNumerico : null);
+  const campos = useCampos();
   useTitulo(consulta.data?.numero ?? "Cotización");
 
   const volver = (
@@ -111,13 +113,12 @@ export function CotizacionDetallePage() {
         </Link>
       </section>
 
-      <section aria-label="Datos de la cotización" className="mb-8 grid gap-4 md:grid-cols-3">
+      <section aria-label="Datos de la cotización" className="mb-8 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         <Ficha
           titulo="Cliente"
           filas={[
             ["Nombre", c.cliente.nombre],
             ["RUT", c.cliente.rut],
-            ["Tipo", c.tipo_cliente && capitalizar(c.tipo_cliente)],
             ["Teléfono", c.cliente_telefono],
             ["Correo", c.cliente_email],
           ]}
@@ -126,20 +127,23 @@ export function CotizacionDetallePage() {
           titulo="Proyecto"
           filas={[
             ["Descripción", c.proyecto],
-            ["Material", c.material],
-            ["Color", c.color],
-            ["Vidrio", c.vidrio],
-            ["Comuna", c.comuna],
             ["Dirección", c.direccion],
             ["Superficie", m2Total > 0 ? `${formatNumero(Math.round(m2Total * 100) / 100)} m²` : null],
           ]}
+        />
+        {/* Los atributos de la cotización, según el rubro de la empresa (material, modelo, comuna…). */}
+        <Ficha
+          titulo="Características"
+          filas={Object.entries(c.atributos).map(([clave, valor]) => [
+            campos.data?.find((campo) => campo.clave === clave)?.etiqueta ?? etiquetaDeClave(clave),
+            valor,
+          ])}
         />
         <Ficha
           titulo="Condiciones"
           filas={[
             ["Emisión", formatFecha(c.fecha)],
             ["Vencimiento", c.fecha_vencimiento && formatFecha(c.fecha_vencimiento)],
-            ["Vendedor", c.vendedor],
             ["Descuento", c.descuento > 0 ? `${formatCLP(c.descuento)} (${Math.round((c.descuento / c.subtotal_bruto) * 1000) / 10} %)` : "Sin descuento"],
           ]}
         />

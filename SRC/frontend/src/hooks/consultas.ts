@@ -10,10 +10,17 @@ import type {
   VeredictoRevision,
 } from "../api/types";
 
-export const useDistribucion = (f: FiltrosMetricas & { dimension: Dimension; limite?: number }) =>
-  useQuery({ queryKey: ["metricas", "distribucion", f], queryFn: () => api.metricasDistribucion(f), placeholderData: keepPreviousData });
+export const useDistribucion = (f: FiltrosMetricas & { dimension: Dimension; limite?: number }, { enabled = true }: { enabled?: boolean } = {}) =>
+  useQuery({ queryKey: ["metricas", "distribucion", f], queryFn: () => api.metricasDistribucion(f), placeholderData: keepPreviousData, enabled });
 
-export const useOpcionesFiltro = () => useQuery({ queryKey: ["opciones-filtro"], queryFn: () => api.opcionesFiltro(), staleTime: 5 * 60_000 });
+/** Atributos de la empresa (se adaptan a su rubro): arman filtros, gráficos y el formulario. */
+export const useCampos = () => useQuery({ queryKey: ["campos"], queryFn: () => api.campos(), staleTime: 5 * 60_000 });
+
+/** Solo los que sirven para filtrar y graficar. */
+export const useCamposRelevantes = () => {
+  const consulta = useCampos();
+  return { ...consulta, relevantes: consulta.data?.filter((c) => c.relevante) ?? [] };
+};
 
 export const useEstadoDrive = () => useQuery({ queryKey: ["drive", "estado"], queryFn: () => api.estadoDrive() });
 

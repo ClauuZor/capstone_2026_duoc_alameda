@@ -1,34 +1,39 @@
-import type { FiltrosAtributos as Filtros } from "../api/types";
-import { useOpcionesFiltro } from "../hooks/consultas";
+import type { Atributos, CampoDetectado, FiltrosAtributos as Filtros } from "../api/types";
+import { useCamposRelevantes } from "../hooks/consultas";
 import { Campo, Selector } from "./Controles";
 
-export const ETIQUETAS_ATRIBUTO = {
-  material: "Material",
-  color: "Color",
-  vidrio: "Vidrio",
-  comuna: "Comuna",
-  vendedor: "Vendedor",
-  tipo_cliente: "Tipo de cliente",
-} as const;
-
-const capitalizar = (s: string) => s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
-
-/** Un selector por atributo, con los valores que existen en los datos (del más al menos frecuente). */
-export function FiltrosAtributos({ valores, alCambiar, prefijo }: { valores: Filtros; alCambiar: (cambios: Filtros) => void; prefijo: string }) {
-  const opciones = useOpcionesFiltro();
+/**
+ * Un selector por cada atributo útil de la empresa, con los valores que existen en sus datos
+ * (del más al menos frecuente). Los atributos se detectan al extraer, así que cambian según el
+ * rubro: material y vidrio en una vidriería, modelo o terminación en una mueblería…
+ */
+export function FiltrosAtributos({
+  valores,
+  alCambiar,
+  prefijo,
+}: {
+  valores: Filtros;
+  alCambiar: (clave: string, valor: string | undefined) => void;
+  prefijo: string;
+}) {
+  const { relevantes, isLoading } = useCamposRelevantes();
+  if (isLoading) return <p className="text-sm text-texto-suave">Cargando filtros…</p>;
+  if (relevantes.length === 0) {
+    return <p className="text-sm text-texto-suave sm:col-span-full">Aún no hay características para filtrar: aparecen solas al extraer cotizaciones.</p>;
+  }
   return (
     <>
-      {(Object.keys(ETIQUETAS_ATRIBUTO) as (keyof typeof ETIQUETAS_ATRIBUTO)[]).map((clave) => {
-        const lista = opciones.data?.[clave] ?? [];
-        const id = `${prefijo}-${clave}`;
+      {relevantes.map((campo) => {
+        const id = `${prefijo}-${campo.clave}`;
+        const actual = valores.atributos?.[campo.clave] ?? "";
         return (
-          <Campo key={clave} etiqueta={ETIQUETAS_ATRIBUTO[clave]} id={id}>
-            <Selector id={id} value={valores[clave] ?? ""} onChange={(e) => alCambiar({ [clave]: e.target.value || undefined })} disabled={!lista.length && !valores[clave]}>
+          <Campo key={campo.clave} etiqueta={campo.etiqueta} id={id}>
+            <Selector id={id} value={actual} onChange={(e) => alCambiar(campo.clave, e.target.value || undefined)}>
               <option value="">Todos</option>
-              {valores[clave] && !lista.includes(valores[clave] as string) && <option value={valores[clave]}>{valores[clave]}</option>}
-              {lista.map((v) => (
+              {actual && !campo.opciones.includes(actual) && <option value={actual}>{actual}</option>}
+              {campo.opciones.map((v) => (
                 <option key={v} value={v}>
-                  {clave === "tipo_cliente" ? capitalizar(v) : v}
+                  {v}
                 </option>
               ))}
             </Selector>
@@ -39,6 +44,10 @@ export function FiltrosAtributos({ valores, alCambiar, prefijo }: { valores: Fil
   );
 }
 
-/** "PVC · Blanco · Termopanel" */
-export const resumenProducto = (c: { material: string | null; color: string | null; vidrio: string | null }) =>
-  [c.material, c.color, c.vidrio].filter(Boolean).join(" · ");
+/** Los primeros `cuantos` atributos de la cotización como texto corto: "PVC · Blanco · Termopanel". */
+export const resumenAtributos = (atributos: Atributos, campos: CampoDetectado[], cuantos = 3) =>
+  campos
+    .slice(0, cuantos)
+    .map((c) => atributos[c.clave])
+    .filter(Boolean)
+    .join(" · ");

@@ -23,22 +23,13 @@ export interface ClienteResumen {
 }
 
 /**
- * Atributos comerciales extraídos del PDF. Son opcionales (null) porque los formatos
- * antiguos no siempre los traen.
+ * Características de la venta según el rubro de la empresa, {clave: valor}:
+ * {material: "PVC", comuna: "Ñuñoa"} en vidrios y aluminio, {modelo: "Nórdico"} en muebles…
+ * Se descubren al extraer; los nombres legibles están en GET /metricas/campos.
  */
-export interface AtributosCotizacion {
-  /** PARTICULAR, EMPRESA… */
-  tipo_cliente: string | null;
-  comuna: string | null;
-  /** PVC, Aluminio o Solo vidrio. */
-  material: string | null;
-  color: string | null;
-  /** Termopanel, Monolítico, Templado, Laminado… */
-  vidrio: string | null;
-  vendedor: string | null;
-}
+export type Atributos = Record<string, string>;
 
-export interface CotizacionResumen extends AtributosCotizacion {
+export interface CotizacionResumen {
   id: number;
   numero: string;
   fecha: string;
@@ -49,6 +40,7 @@ export interface CotizacionResumen extends AtributosCotizacion {
   total: number;
   /** Descuento aplicado sobre el subtotal (0 si no hay). */
   descuento: number;
+  atributos: Atributos;
 }
 
 export interface ItemCotizacion {
@@ -97,17 +89,10 @@ export interface Pagina<T> {
   page_size: number;
 }
 
-/** Filtros por atributos, comunes al listado y a las métricas. */
+/** Filtros por atributo, comunes al listado y a las métricas. En la URL y en la API van como ?material=PVC. */
 export interface FiltrosAtributos {
-  material?: string;
-  color?: string;
-  vidrio?: string;
-  comuna?: string;
-  vendedor?: string;
-  tipo_cliente?: string;
+  atributos?: Atributos;
 }
-
-export const DIMENSIONES_ATRIBUTO = ["material", "color", "vidrio", "comuna", "vendedor", "tipo_cliente"] as const;
 
 /** El listado se ordena siempre por fecha descendente (desempate por id). */
 export interface FiltrosCotizaciones extends FiltrosAtributos {
@@ -141,7 +126,8 @@ export interface MetricasResumen {
   cotizaciones_con_instalacion: number;
 }
 
-export type Dimension = (typeof DIMENSIONES_ATRIBUTO)[number] | "cliente" | "producto";
+/** "cliente", "producto" (ítems por categoría) o la clave de un atributo. */
+export type Dimension = string;
 
 export interface MetricaDistribucion {
   clave: string;
@@ -150,8 +136,20 @@ export interface MetricaDistribucion {
   monto_neto: number;
 }
 
-/** Valores disponibles para cada filtro por atributo, del más al menos frecuente. */
-export type OpcionesFiltro = Record<(typeof DIMENSIONES_ATRIBUTO)[number], string[]>;
+/** Un atributo que aparece en las cotizaciones de la empresa (GET /metricas/campos). */
+export interface CampoDetectado {
+  /** Parámetro de filtro y dimensión de /metricas/distribucion. */
+  clave: string;
+  /** "Tipo de cliente". */
+  etiqueta: string;
+  /** En cuántas cotizaciones aparece. */
+  cotizaciones: number;
+  valores_distintos: number;
+  /** Sirve para filtrar y graficar (aparece seguido y agrupa). Los demás solo se ven en el detalle. */
+  relevante: boolean;
+  /** Valores del más al menos frecuente (solo en los relevantes). */
+  opciones: string[];
+}
 
 export type Granularidad = "mes" | "anio";
 
@@ -170,6 +168,8 @@ export interface EstadoDrive {
   carpeta_configurada: boolean;
   carpeta_id: string | null;
   fecha_conexion: string | null;
+  /** Correo de la cuenta de Google conectada: solo se leen las carpetas que esa cuenta puede ver. */
+  cuenta_google?: string | null;
 }
 
 /** Avance de la sincronización, que corre en segundo plano en el servidor. */
@@ -261,7 +261,7 @@ export interface ProgresoRevision {
 export type AccionRevision = "mantener" | "reemplazar" | "separar";
 
 /** Datos del formulario "Nueva cotización" (POST /cotizaciones). */
-export interface CotizacionNueva extends Partial<Record<(typeof DIMENSIONES_ATRIBUTO)[number], string | null>> {
+export interface CotizacionNueva {
   /** Sin número se usa el siguiente correlativo. */
   numero?: string | null;
   fecha: string;
@@ -270,6 +270,8 @@ export interface CotizacionNueva extends Partial<Record<(typeof DIMENSIONES_ATRI
   cliente: { nombre: string; rut?: string | null; email?: string | null; telefono?: string | null };
   proyecto?: string | null;
   direccion?: string | null;
+  /** {nombre del campo: valor}: uno existente ("Material") o uno nuevo. */
+  atributos: Record<string, string>;
   descuento: number;
   items: {
     descripcion: string;
@@ -307,7 +309,7 @@ export interface ApiClient {
   metricasResumen(filtros: FiltrosMetricas): Promise<MetricasResumen>;
   metricasPorPeriodo(filtros: FiltrosMetricas & { granularidad: Granularidad }): Promise<MetricaPeriodo[]>;
   metricasDistribucion(filtros: FiltrosMetricas & { dimension: Dimension; limite?: number }): Promise<MetricaDistribucion[]>;
-  opcionesFiltro(): Promise<OpcionesFiltro>;
+  campos(): Promise<CampoDetectado[]>;
   estadoDrive(): Promise<EstadoDrive>;
   /** Devuelve la URL de consentimiento de Google a la que hay que redirigir. */
   autorizarDrive(): Promise<{ authorization_url: string }>;

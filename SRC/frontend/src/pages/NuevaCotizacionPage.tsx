@@ -2,9 +2,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { api } from "../api/client";
-import type { CotizacionDetalle, CotizacionNueva } from "../api/types";
-import { Campo, Encabezado, Entrada, Selector } from "../components/Controles";
-import { useClientes, useOpcionesFiltro } from "../hooks/consultas";
+import type { CampoDetectado, CotizacionDetalle, CotizacionNueva } from "../api/types";
+import { Campo, Encabezado, Entrada } from "../components/Controles";
+import { useCampos, useClientes } from "../hooks/consultas";
 import { useTitulo } from "../hooks/useTitulo";
 import { formatCLP } from "../lib/format";
 import { normalizarRut } from "../lib/rut";
@@ -57,14 +57,12 @@ function inicial(base?: CotizacionDetalle) {
     rut: base?.cliente.rut ?? "",
     telefono: base?.cliente_telefono ?? "",
     email: base?.cliente_email ?? "",
-    tipo_cliente: base?.tipo_cliente ?? "",
     proyecto: base?.proyecto ?? "",
     direccion: base?.direccion ?? "",
-    comuna: base?.comuna ?? "",
-    material: base?.material ?? "",
-    color: base?.color ?? "",
-    vidrio: base?.vidrio ?? "",
-    vendedor: base?.vendedor ?? "",
+    /** Valores de los atributos de la empresa, por clave ({material: "PVC"}). */
+    atributos: { ...(base?.atributos ?? {}) } as Record<string, string>,
+    /** Atributos nuevos que agrega la persona ("Modelo: Nórdico"). */
+    nuevos: [] as AtributoNuevo[],
     descuento: base?.descuento ? String(base.descuento) : "",
     filas: base?.items.length
       ? base.items.map((it) => ({
@@ -82,6 +80,12 @@ function inicial(base?: CotizacionDetalle) {
 
 type Formulario = ReturnType<typeof inicial>;
 
+interface AtributoNuevo {
+  clave: number;
+  nombre: string;
+  valor: string;
+}
+
 function Seccion({ titulo, descripcion, children }: { titulo: string; descripcion?: string; children: ReactNode }) {
   const id = `seccion-${titulo.toLowerCase().replace(/\W+/g, "-")}`;
   return (
@@ -95,8 +99,20 @@ function Seccion({ titulo, descripcion, children }: { titulo: string; descripcio
   );
 }
 
+/** {nombre del campo: valor}: los existentes con su nombre legible y los nuevos con el que escribió la persona. */
+function atributosParaEnviar(f: Formulario, campos: CampoDetectado[]): Record<string, string> {
+  const resultado: Record<string, string> = {};
+  for (const [clave, valor] of Object.entries(f.atributos)) {
+    if (valor.trim()) resultado[campos.find((c) => c.clave === clave)?.etiqueta ?? clave] = valor.trim();
+  }
+  for (const nuevo of f.nuevos) {
+    if (nuevo.nombre.trim() && nuevo.valor.trim()) resultado[nuevo.nombre.trim()] = nuevo.valor.trim();
+  }
+  return resultado;
+}
+
 /** Revisa el formulario; devuelve los errores para mostrarlos o los datos listos para enviar. */
-function validar(f: Formulario): { errores: string[]; datos?: CotizacionNueva } {
+function validar(f: Formulario, campos: CampoDetectado[]): { errores: string[]; datos?: CotizacionNueva } {
   const errores: string[] = [];
   if (f.nombre.trim().length < 2) errores.push("Escribe el nombre del cliente.");
   const rut = f.rut.trim() ? normalizarRut(f.rut) : null;
@@ -123,6 +139,9 @@ function validar(f: Formulario): { errores: string[]; datos?: CotizacionNueva } 
   else if (descuento > bruto) errores.push("El descuento no puede ser mayor que el subtotal.");
   if (!f.fecha) errores.push("Indica la fecha de emisión.");
   if (f.vencimiento && f.fecha && f.vencimiento < f.fecha) errores.push("La fecha de vencimiento no puede ser anterior a la de emisión.");
+  for (const nuevo of f.nuevos) {
+    if (nuevo.valor.trim() && !nuevo.nombre.trim()) errores.push(`Falta el nombre de la característica «${nuevo.valor.trim()}».`);
+  }
   if (errores.length) return { errores };
 
   const texto = (s: string) => s.trim() || null;
@@ -134,14 +153,9 @@ function validar(f: Formulario): { errores: string[]; datos?: CotizacionNueva } 
       fecha: f.fecha,
       fecha_vencimiento: texto(f.vencimiento),
       cliente: { nombre: f.nombre.trim(), rut, telefono: texto(f.telefono), email: texto(f.email) },
-      tipo_cliente: texto(f.tipo_cliente),
       proyecto: texto(f.proyecto),
       direccion: texto(f.direccion),
-      comuna: texto(f.comuna),
-      material: texto(f.material),
-      color: texto(f.color),
-      vidrio: texto(f.vidrio),
-      vendedor: texto(f.vendedor),
+      atributos: atributosParaEnviar(f, campos),
       descuento,
       items: filas.map((fila) => ({
         descripcion: fila.descripcion.trim(),
@@ -162,12 +176,26 @@ export function NuevaCotizacionPage() {
   const navegar = useNavigate();
   const queryClient = useQueryClient();
   const clientes = useClientes();
-  const opciones = useOpcionesFiltro();
+  const campos = useCampos();
   const siguiente = useQuery({ queryKey: ["cotizaciones", "siguiente-numero"], queryFn: () => api.siguienteNumero(), staleTime: 0 });
 
   const [f, setF] = useState<Formulario>(() => inicial(base));
   const [errores, setErrores] = useState<string[]>([]);
   const cambiar = <K extends keyof Formulario>(campo: K, valor: Formulario[K]) => setF((actual) => ({ ...actual, [campo]: valor }));
+  const cambiarNuevo = (clave: number, cambios: Partial<AtributoNuevo>) =>
+    setF((actual) => ({ ...actual, nuevos: actual.nuevos.map((n) => (n.clave === clave ? { ...n, ...cambios } : n)) }));
+  // Los atributos útiles de la empresa, más los que traiga la cotización copiada aunque sean poco frecuentes.
+  const camposDelFormulario = useMemo(() => {
+    const todos = campos.data ?? [];
+    const relevantes = todos.filter((c) => c.relevante);
+    const deLaBase = Object.keys(base?.atributos ?? {})
+      .filter((clave) => !relevantes.some((c) => c.clave === clave))
+      .map(
+        (clave): CampoDetectado =>
+          todos.find((c) => c.clave === clave) ?? { clave, etiqueta: clave.charAt(0).toUpperCase() + clave.slice(1).replace(/_/g, " "), cotizaciones: 0, valores_distintos: 0, relevante: false, opciones: [] },
+      );
+    return [...relevantes, ...deLaBase];
+  }, [campos.data, base]);
   const cambiarFila = (clave: number, cambios: Partial<Fila>) =>
     setF((actual) => ({ ...actual, filas: actual.filas.map((fila) => (fila.clave === clave ? { ...fila, ...cambios } : fila)) }));
 
@@ -176,7 +204,7 @@ export function NuevaCotizacionPage() {
   const crear = useMutation({
     mutationFn: (datos: CotizacionNueva) => api.crearCotizacion(datos),
     onSuccess: async (creada) => {
-      await Promise.all(["cotizaciones", "metricas", "clientes", "anios", "opciones-filtro"].map((clave) => queryClient.invalidateQueries({ queryKey: [clave] })));
+      await Promise.all(["cotizaciones", "metricas", "clientes", "anios", "campos"].map((clave) => queryClient.invalidateQueries({ queryKey: [clave] })));
       navegar(`/cotizaciones/${creada.id}`, { state: { creada: true } });
     },
   });
@@ -188,7 +216,7 @@ export function NuevaCotizacionPage() {
 
   function enviar(e: FormEvent) {
     e.preventDefault();
-    const { errores: lista, datos } = validar(f);
+    const { errores: lista, datos } = validar(f, campos.data ?? []);
     setErrores(lista);
     if (datos) crear.mutate(datos);
     // Lleva la vista a la lista de errores (después de que se muestre).
@@ -257,13 +285,6 @@ export function NuevaCotizacionPage() {
             <Campo etiqueta="RUT" id="cliente-rut">
               <Entrada id="cliente-rut" placeholder="12.345.678-5" value={f.rut} onChange={(e) => cambiar("rut", e.target.value)} />
             </Campo>
-            <Campo etiqueta="Tipo de cliente" id="tipo-cliente">
-              <Selector id="tipo-cliente" value={f.tipo_cliente} onChange={(e) => cambiar("tipo_cliente", e.target.value)}>
-                <option value="">Sin indicar</option>
-                <option value="PARTICULAR">Particular</option>
-                <option value="EMPRESA">Empresa</option>
-              </Selector>
-            </Campo>
             <Campo etiqueta="Teléfono" id="cliente-telefono">
               <Entrada id="cliente-telefono" type="tel" placeholder="+56 9 1234 5678" value={f.telefono} onChange={(e) => cambiar("telefono", e.target.value)} />
             </Campo>
@@ -273,35 +294,68 @@ export function NuevaCotizacionPage() {
           </div>
         </Seccion>
 
-        <Seccion titulo="Proyecto" descripcion="Estos datos alimentan los filtros y el resumen. Puedes elegir un valor ya usado o escribir uno nuevo.">
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            <Campo etiqueta="Descripción del proyecto" id="proyecto" className="sm:col-span-2">
-              <Entrada id="proyecto" placeholder="Ej.: cambio de ventanas del living" value={f.proyecto} onChange={(e) => cambiar("proyecto", e.target.value)} />
+        <Seccion titulo="Proyecto">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Campo etiqueta="Descripción del proyecto" id="proyecto">
+              <Entrada id="proyecto" placeholder="Ej.: habilitación de oficinas" value={f.proyecto} onChange={(e) => cambiar("proyecto", e.target.value)} />
             </Campo>
-            <Campo etiqueta="Vendedor" id="vendedor">
-              <Entrada id="vendedor" list="opciones-vendedor" value={f.vendedor} onChange={(e) => cambiar("vendedor", e.target.value)} />
-              {listaOpciones("opciones-vendedor", opciones.data?.vendedor)}
-            </Campo>
-            <Campo etiqueta="Dirección" id="direccion" className="sm:col-span-2">
+            <Campo etiqueta="Dirección" id="direccion">
               <Entrada id="direccion" value={f.direccion} onChange={(e) => cambiar("direccion", e.target.value)} />
             </Campo>
-            <Campo etiqueta="Comuna" id="comuna">
-              <Entrada id="comuna" list="opciones-comuna" value={f.comuna} onChange={(e) => cambiar("comuna", e.target.value)} />
-              {listaOpciones("opciones-comuna", opciones.data?.comuna)}
-            </Campo>
-            <Campo etiqueta="Material" id="material">
-              <Entrada id="material" list="opciones-material" placeholder="PVC, Aluminio…" value={f.material} onChange={(e) => cambiar("material", e.target.value)} />
-              {listaOpciones("opciones-material", opciones.data?.material)}
-            </Campo>
-            <Campo etiqueta="Color" id="color">
-              <Entrada id="color" list="opciones-color" value={f.color} onChange={(e) => cambiar("color", e.target.value)} />
-              {listaOpciones("opciones-color", opciones.data?.color)}
-            </Campo>
-            <Campo etiqueta="Vidrio" id="vidrio">
-              <Entrada id="vidrio" list="opciones-vidrio" placeholder="Termopanel, Templado…" value={f.vidrio} onChange={(e) => cambiar("vidrio", e.target.value)} />
-              {listaOpciones("opciones-vidrio", opciones.data?.vidrio)}
-            </Campo>
           </div>
+        </Seccion>
+
+        <Seccion
+          titulo="Características"
+          descripcion="Los datos que tu empresa usa para clasificar sus cotizaciones (se detectan solos de los PDF). Alimentan los filtros y el resumen: elige un valor ya usado o escribe uno nuevo."
+        >
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {camposDelFormulario.map((campo) => {
+              const id = `atributo-${campo.clave}`;
+              return (
+                <Campo key={campo.clave} etiqueta={campo.etiqueta} id={id}>
+                  <Entrada
+                    id={id}
+                    list={`opciones-${campo.clave}`}
+                    autoComplete="off"
+                    value={f.atributos[campo.clave] ?? ""}
+                    onChange={(e) => setF((actual) => ({ ...actual, atributos: { ...actual.atributos, [campo.clave]: e.target.value } }))}
+                  />
+                  {listaOpciones(`opciones-${campo.clave}`, campo.opciones)}
+                </Campo>
+              );
+            })}
+          </div>
+          {f.nuevos.map((nuevo, i) => (
+            <div key={nuevo.clave} className="mt-3 grid gap-3 sm:grid-cols-[1fr_2fr_auto] sm:items-end">
+              <Campo etiqueta="Nombre de la característica" id={`nuevo-nombre-${nuevo.clave}`}>
+                <Entrada
+                  id={`nuevo-nombre-${nuevo.clave}`}
+                  placeholder="Ej.: Modelo, Forma de pago"
+                  value={nuevo.nombre}
+                  onChange={(e) => cambiarNuevo(nuevo.clave, { nombre: e.target.value })}
+                />
+              </Campo>
+              <Campo etiqueta="Valor" id={`nuevo-valor-${nuevo.clave}`}>
+                <Entrada id={`nuevo-valor-${nuevo.clave}`} value={nuevo.valor} onChange={(e) => cambiarNuevo(nuevo.clave, { valor: e.target.value })} />
+              </Campo>
+              <button
+                type="button"
+                aria-label={`Quitar característica nueva ${i + 1}`}
+                onClick={() => setF((actual) => ({ ...actual, nuevos: actual.nuevos.filter((x) => x.clave !== nuevo.clave) }))}
+                className="h-10 rounded px-3 text-lg text-texto-suave hover:bg-hundido hover:text-error"
+              >
+                ×
+              </button>
+            </div>
+          ))}
+          <button
+            type="button"
+            onClick={() => setF((actual) => ({ ...actual, nuevos: [...actual.nuevos, { clave: siguienteClave++, nombre: "", valor: "" }] }))}
+            className="mt-2 rounded-md px-3 py-1.5 text-sm font-medium text-vidrio hover:bg-vidrio-tenue"
+          >
+            + Agregar otra característica
+          </button>
         </Seccion>
 
         <Seccion titulo="Ítems" descripcion="Medidas en centímetros (opcionales). El subtotal de cada ítem es cantidad × precio unitario, sin IVA.">

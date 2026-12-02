@@ -1,20 +1,34 @@
 import { useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis, type TooltipProps } from "recharts";
-import type { FiltrosMetricas, MetricaPeriodo, MetricasResumen } from "../api/types";
+import type { CampoDetectado, FiltrosMetricas, MetricaDistribucion, MetricaPeriodo, MetricasResumen } from "../api/types";
 import { BarraActualizacion } from "../components/BarraActualizacion";
 import { Campo, Encabezado, Selector } from "../components/Controles";
 import { Distribucion } from "../components/Distribucion";
 import { EstadoCarga, EstadoError, EstadoVacio } from "../components/Estados";
-import { FiltrosAtributos, resumenProducto } from "../components/FiltrosAtributos";
-import { useAnios, useClientes, useCotizaciones, useDistribucion, useMetricasPeriodo, useMetricasResumen } from "../hooks/consultas";
+import { FiltrosAtributos, resumenAtributos } from "../components/FiltrosAtributos";
+import { useAnios, useCamposRelevantes, useClientes, useCotizaciones, useDistribucion, useMetricasPeriodo, useMetricasResumen } from "../hooks/consultas";
 import { useTitulo } from "../hooks/useTitulo";
-import { escribirFiltros, escribirFiltrosResumen, hayFiltrosAtributo, leerFiltrosResumen } from "../lib/filtros";
+import { conAtributo, escribirFiltros, escribirFiltrosResumen, hayFiltrosAtributo, leerFiltrosResumen } from "../lib/filtros";
 import { formatCLP, formatCLPCorto, formatFecha, formatNumero, formatPeriodo, plural } from "../lib/format";
 import { completarMeses, montoPromedio } from "../lib/metricas";
 
 const MESES_LARGOS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
 const porcentaje = (parte: number, total: number) => (total > 0 ? Math.round((parte / total) * 100) : 0);
+/** Campos con muchos valores (comunas, vendedores) muestran algunas filas más. */
+const limiteDe = (campo: CampoDetectado) => (campo.valores_distintos > 12 ? 10 : 8);
+/**
+ * Los dos primeros campos cuyo valor principal no se lleva más del 85 % del monto en el período:
+ * "el vendedor principal es X (97 %)" no dice nada nuevo, "el material más cotizado es PVC (61 %)" sí.
+ */
+function destacadosInformativos(campos: (CampoDetectado | undefined)[], topes: (MetricaDistribucion | undefined)[], montoTotal: number) {
+  const pares = campos.map((campo, i) => [campo, topes[i]] as [CampoDetectado | undefined, MetricaDistribucion | undefined]);
+  return pares.filter(([campo, top]) => campo && top && porcentaje(top.monto_neto, montoTotal) <= 85).slice(0, 2);
+}
+
+/** ["material", "color", "vidrio"] -> "material, color y vidrio". */
+const listaEnPalabras = (palabras: string[]) =>
+  palabras.length < 2 ? palabras.join("") : `${palabras.slice(0, -1).join(", ")} y ${palabras[palabras.length - 1]}`;
 const nombrePeriodo = (periodo: string) => {
   const [a, m] = periodo.split("-");
   return m ? `${MESES_LARGOS[Number(m) - 1]} de ${a}` : a;
@@ -71,9 +85,17 @@ export function DashboardPage() {
   const previo = useMetricasResumen({ ...filtros, anio: anioPrevio }, { enabled: !!filtros.anio });
   const periodo = useMetricasPeriodo({ ...filtros, granularidad: filtros.anio ? "mes" : "anio" });
   // Mismo límite que las tablas de abajo, para reutilizar las consultas.
-  const materiales = useDistribucion({ ...filtros, dimension: "material", limite: 8 });
+  // Los atributos de la empresa (se adaptan a su rubro). Mismos límites que los gráficos de abajo, para reutilizar las consultas.
+  const { relevantes: campos } = useCamposRelevantes();
+  // Candidatos para "En pocas palabras" (siempre 4 consultas: los hooks no pueden variar en cantidad).
+  const candidatos = [0, 1, 2, 3].map((i) => campos[i]);
+  const topes = [
+    useDistribucion({ ...filtros, dimension: candidatos[0]?.clave ?? "", limite: candidatos[0] ? limiteDe(candidatos[0]) : 8 }, { enabled: !!candidatos[0] }),
+    useDistribucion({ ...filtros, dimension: candidatos[1]?.clave ?? "", limite: candidatos[1] ? limiteDe(candidatos[1]) : 8 }, { enabled: !!candidatos[1] }),
+    useDistribucion({ ...filtros, dimension: candidatos[2]?.clave ?? "", limite: candidatos[2] ? limiteDe(candidatos[2]) : 8 }, { enabled: !!candidatos[2] }),
+    useDistribucion({ ...filtros, dimension: candidatos[3]?.clave ?? "", limite: candidatos[3] ? limiteDe(candidatos[3]) : 8 }, { enabled: !!candidatos[3] }),
+  ];
   const productos = useDistribucion({ ...filtros, dimension: "producto", limite: 8 });
-  const comunas = useDistribucion({ ...filtros, dimension: "comuna", limite: 10 });
   const ultimas = useCotizaciones({ ...filtros, page: 1, page_size: 5 });
 
   const actualizar = (cambios: Partial<FiltrosMetricas>) => setParams(escribirFiltrosResumen({ ...filtros, ...cambios }));
@@ -118,9 +140,13 @@ export function DashboardPage() {
       </section>
 
       <details className="mb-6 rounded-lg border border-borde bg-superficie" open={hayFiltrosAtributo(filtros)}>
-        <summary className="cursor-pointer px-4 py-2.5 font-medium select-none">Filtrar por material, vidrio, comuna o vendedor</summary>
+        <summary className="cursor-pointer px-4 py-2.5 font-medium select-none">
+          {campos.length
+            ? `Filtrar por ${campos.length > 4 ? `${campos.slice(0, 4).map((c) => c.etiqueta.toLowerCase()).join(", ")} y más` : listaEnPalabras(campos.map((c) => c.etiqueta.toLowerCase()))}`
+            : "Filtrar por características"}
+        </summary>
         <section aria-label="Filtros por atributo" className="grid gap-3 border-t border-borde p-4 sm:grid-cols-3 lg:grid-cols-6">
-          <FiltrosAtributos prefijo="res" valores={filtros} alCambiar={actualizar} />
+          <FiltrosAtributos prefijo="res" valores={filtros} alCambiar={(clave, valor) => actualizar({ atributos: conAtributo(filtros, clave, valor).atributos })} />
         </section>
       </details>
 
@@ -147,9 +173,8 @@ export function DashboardPage() {
             anioActual={anioActual}
             previo={comparar}
             mejorMes={filtros.anio ? [...serie].sort((a, b) => b.monto_neto - a.monto_neto)[0] : undefined}
-            material={materiales.data?.[0]}
+            destacados={destacadosInformativos(candidatos, topes.map((t) => t.data?.[0]), resumen.data.monto_neto_total)}
             producto={productos.data?.[0]}
-            comuna={comunas.data?.[0]}
           />
 
           <section aria-label="Indicadores" className="mt-6">
@@ -179,20 +204,21 @@ export function DashboardPage() {
                 explicacion="Lo que vale una cotización típica, sin IVA"
               />
               <Cifra etiqueta="Total con IVA" valor={formatCLPCorto(resumen.data.monto_total)} explicacion={`${formatCLP(resumen.data.monto_total)}: lo que pagaría el cliente`} />
-              <Cifra
-                etiqueta="Superficie cotizada"
-                valor={`${formatNumero(Math.round(resumen.data.m2_cotizados))} m²`}
-                explicacion={
-                  resumen.data.m2_cotizados > 0
-                    ? `De ventanas y vidrios con medidas; ${formatCLP(Math.round(resumen.data.monto_neto_total / resumen.data.m2_cotizados))} por m² aprox.`
-                    : "Solo cuenta los ítems que indican medidas"
-                }
-              />
-              <Cifra
-                etiqueta="Incluyen instalación"
-                valor={`${porcentaje(resumen.data.cotizaciones_con_instalacion, resumen.data.total_cotizaciones)} %`}
-                explicacion={`${plural(resumen.data.cotizaciones_con_instalacion, "cotización incluye", "cotizaciones incluyen")} instalación o traslado`}
-              />
+              {/* Solo si los datos los traen: en otros rubros puede no haber medidas ni instalación. */}
+              {resumen.data.m2_cotizados > 0 && (
+                <Cifra
+                  etiqueta="Superficie cotizada"
+                  valor={`${formatNumero(Math.round(resumen.data.m2_cotizados))} m²`}
+                  explicacion={`De los ítems con medidas; ${formatCLP(Math.round(resumen.data.monto_neto_total / resumen.data.m2_cotizados))} por m² aprox.`}
+                />
+              )}
+              {resumen.data.cotizaciones_con_instalacion > 0 && (
+                <Cifra
+                  etiqueta="Incluyen instalación"
+                  valor={`${porcentaje(resumen.data.cotizaciones_con_instalacion, resumen.data.total_cotizaciones)} %`}
+                  explicacion={`${plural(resumen.data.cotizaciones_con_instalacion, "cotización incluye", "cotizaciones incluyen")} instalación o traslado`}
+                />
+              )}
               <Cifra
                 etiqueta="Con descuento"
                 valor={`${porcentaje(resumen.data.cotizaciones_con_descuento, resumen.data.total_cotizaciones)} %`}
@@ -287,31 +313,33 @@ export function DashboardPage() {
 
           <section className="mt-10" aria-labelledby="titulo-que">
             <h2 id="titulo-que" className="text-lg font-semibold">
-              ¿Qué se cotiza?
+              ¿Qué se cotiza y a quién?
             </h2>
             <p className="text-sm text-texto-suave">
-              Monto sin IVA y cantidad de cotizaciones {alcance}. La barra más larga es la que más dinero suma. Elige una fila para ver esas cotizaciones.
+              Monto sin IVA y cantidad {alcance}. La barra más larga es la que más dinero suma. Elige una fila para ver esas cotizaciones.
             </p>
             <div className="mt-4 grid gap-4 lg:grid-cols-2">
-              <Distribucion titulo="Por material" dimension="material" filtros={filtros} />
-              <Distribucion titulo="Por tipo de vidrio" dimension="vidrio" filtros={filtros} />
-              <Distribucion titulo="Por color" dimension="color" filtros={filtros} />
               <Distribucion titulo="Productos más cotizados" dimension="producto" filtros={filtros} unidad="unidad" unidadPlural="unidades" />
+              <Distribucion titulo="Clientes con más monto cotizado" dimension="cliente" filtros={filtros} limite={10} />
             </div>
           </section>
 
-          <section className="mt-10" aria-labelledby="titulo-quien">
-            <h2 id="titulo-quien" className="text-lg font-semibold">
-              ¿A quién, dónde y quién vende?
-            </h2>
-            <p className="text-sm text-texto-suave">Los clientes, comunas y vendedores con más monto cotizado {alcance}.</p>
-            <div className="mt-4 grid gap-4 lg:grid-cols-2">
-              <Distribucion titulo="Clientes con más monto cotizado" dimension="cliente" filtros={filtros} limite={10} />
-              <Distribucion titulo="Comunas" dimension="comuna" filtros={filtros} limite={10} />
-              <Distribucion titulo="Por vendedor" dimension="vendedor" filtros={filtros} />
-              <Distribucion titulo="Tipo de cliente" dimension="tipo_cliente" filtros={filtros} />
-            </div>
-          </section>
+          {campos.length > 0 && (
+            <section className="mt-10" aria-labelledby="titulo-caracteristicas">
+              <h2 id="titulo-caracteristicas" className="text-lg font-semibold">
+                Por característica
+              </h2>
+              <p className="text-sm text-texto-suave">
+                Las características que aparecen en las cotizaciones de tu empresa ({listaEnPalabras(campos.map((c) => c.etiqueta.toLowerCase()))}). Se detectan
+                solas al extraer cada PDF.
+              </p>
+              <div className="mt-4 grid gap-4 lg:grid-cols-2">
+                {campos.map((campo) => (
+                  <Distribucion key={campo.clave} titulo={`Por ${campo.etiqueta.toLowerCase()}`} dimension={campo.clave} filtros={filtros} limite={limiteDe(campo)} />
+                ))}
+              </div>
+            </section>
+          )}
 
           <section className="mt-10" aria-labelledby="titulo-ultimas">
             <div className="flex flex-wrap items-end justify-between gap-2">
@@ -333,7 +361,7 @@ export function DashboardPage() {
                       <th scope="col" className="px-4 py-2.5 font-medium">Número</th>
                       <th scope="col" className="px-4 py-2.5 font-medium">Fecha</th>
                       <th scope="col" className="px-4 py-2.5 font-medium">Cliente</th>
-                      <th scope="col" className="px-4 py-2.5 font-medium">Producto</th>
+                      <th scope="col" className="px-4 py-2.5 font-medium">Características</th>
                       <th scope="col" className="px-4 py-2.5 text-right font-medium">Total con IVA</th>
                     </tr>
                   </thead>
@@ -347,7 +375,7 @@ export function DashboardPage() {
                         </td>
                         <td className="px-4 py-2.5 whitespace-nowrap tabular-nums">{formatFecha(c.fecha)}</td>
                         <td className="max-w-[16rem] truncate px-4 py-2.5">{c.cliente.nombre}</td>
-                        <td className="px-4 py-2.5 whitespace-nowrap text-texto-suave">{resumenProducto(c) || "—"}</td>
+                        <td className="max-w-[18rem] truncate px-4 py-2.5 text-texto-suave">{resumenAtributos(c.atributos, campos) || "—"}</td>
                         <td className="px-4 py-2.5 text-right whitespace-nowrap tabular-nums">{formatCLP(c.total)}</td>
                       </tr>
                     ))}
@@ -370,9 +398,8 @@ function EnPocasPalabras({
   anioActual,
   previo,
   mejorMes,
-  material,
+  destacados,
   producto,
-  comuna,
 }: {
   r: MetricasResumen;
   alcance: string;
@@ -380,9 +407,9 @@ function EnPocasPalabras({
   anioActual: number;
   previo?: MetricasResumen;
   mejorMes?: MetricaPeriodo;
-  material?: { clave: string; monto_neto: number };
-  producto?: { clave: string; cantidad: number };
-  comuna?: { clave: string; cantidad: number };
+  /** El valor más cotizado de los primeros atributos de la empresa. */
+  destacados: [CampoDetectado | undefined, MetricaDistribucion | undefined][];
+  producto?: MetricaDistribucion;
 }) {
   const B = ({ children }: { children: ReactNode }) => <strong className="font-semibold text-texto">{children}</strong>;
   const frases: ReactNode[] = [
@@ -414,9 +441,16 @@ function EnPocasPalabras({
     );
   }
   const partes: ReactNode[] = [];
-  if (material) partes.push(<>el material más cotizado es <B>{material.clave}</B> ({porcentaje(material.monto_neto, r.monto_neto_total)} % del monto)</>);
   if (producto) partes.push(<>el producto más pedido es <B>{producto.clave.toLowerCase()}</B> ({plural(producto.cantidad, "unidad", "unidades")})</>);
-  if (comuna) partes.push(<>la comuna con más cotizaciones es <B>{comuna.clave}</B></>);
+  for (const [campo, top] of destacados) {
+    if (campo && top) {
+      partes.push(
+        <>
+          en {campo.etiqueta.toLowerCase()}, lo más cotizado es <B>{top.clave}</B> ({porcentaje(top.monto_neto, r.monto_neto_total)} % del monto)
+        </>,
+      );
+    }
+  }
   if (partes.length) {
     frases.push(
       <>

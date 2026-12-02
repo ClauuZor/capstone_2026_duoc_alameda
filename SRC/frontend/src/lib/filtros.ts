@@ -1,16 +1,30 @@
-import { DIMENSIONES_ATRIBUTO, type FiltrosAtributos, type FiltrosCotizaciones, type FiltrosMetricas } from "../api/types";
+import type { Atributos, FiltrosAtributos, FiltrosCotizaciones, FiltrosMetricas } from "../api/types";
+
+/**
+ * Parámetros con significado propio; cualquier otro es un filtro por atributo (?material=PVC).
+ * Los atributos dependen del rubro de cada empresa, así que no hay una lista fija (igual que en la API).
+ */
+const PARAMETROS_FIJOS = new Set(["q", "cliente_id", "anio", "monto_min", "monto_max", "page", "page_size"]);
+const CLAVE_ATRIBUTO = /^[a-z0-9_]{1,40}$/;
 
 function leerAtributos(params: URLSearchParams): FiltrosAtributos {
-  const f: FiltrosAtributos = {};
-  for (const d of DIMENSIONES_ATRIBUTO) {
-    const valor = params.get(d)?.trim();
-    if (valor) f[d] = valor;
+  const atributos: Atributos = {};
+  for (const [clave, valor] of params) {
+    if (!PARAMETROS_FIJOS.has(clave) && CLAVE_ATRIBUTO.test(clave) && valor.trim()) atributos[clave] = valor.trim();
   }
-  return f;
+  return Object.keys(atributos).length ? { atributos } : {};
 }
 
 function escribirAtributos(params: URLSearchParams, f: FiltrosAtributos) {
-  for (const d of DIMENSIONES_ATRIBUTO) if (f[d]) params.set(d, f[d] as string);
+  for (const [clave, valor] of Object.entries(f.atributos ?? {})) if (valor) params.set(clave, valor);
+}
+
+/** Agrega, cambia o quita (valor vacío) un filtro por atributo. */
+export function conAtributo<F extends FiltrosAtributos>(f: F, clave: string, valor: string | undefined): F {
+  const atributos = { ...f.atributos };
+  if (valor) atributos[clave] = valor;
+  else delete atributos[clave];
+  return { ...f, atributos: Object.keys(atributos).length ? atributos : undefined };
 }
 
 const montoParam = (params: URLSearchParams, clave: string) => {
@@ -53,7 +67,7 @@ export function escribirFiltros(f: Partial<FiltrosCotizaciones>): URLSearchParam
   return params;
 }
 
-export const hayFiltrosAtributo = (f: FiltrosAtributos) => DIMENSIONES_ATRIBUTO.some((d) => !!f[d]);
+export const hayFiltrosAtributo = (f: FiltrosAtributos) => Object.values(f.atributos ?? {}).some(Boolean);
 
 export const hayFiltrosActivos = (f: FiltrosCotizaciones) =>
   !!(f.q || f.cliente_id || f.anio || f.monto_min !== undefined || f.monto_max !== undefined || hayFiltrosAtributo(f));

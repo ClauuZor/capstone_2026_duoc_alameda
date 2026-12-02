@@ -13,6 +13,11 @@ interface Opciones {
   autenticada?: boolean;
 }
 
+/** Los filtros por atributo van como parámetros sueltos: {atributos: {material: "PVC"}} -> ?material=PVC. */
+function plano<T extends { atributos?: Record<string, string> }>({ atributos, ...resto }: T): Consulta {
+  return { ...(resto as Consulta), ...atributos };
+}
+
 function construirUrl(ruta: string, consulta?: Consulta) {
   const params = new URLSearchParams();
   for (const [clave, valor] of Object.entries(consulta ?? {})) {
@@ -88,7 +93,7 @@ export const httpClient: ApiClient = {
     }
   },
   me: () => solicitar("/auth/me"),
-  listarCotizaciones: (f) => solicitar("/cotizaciones", { consulta: { ...f } }),
+  listarCotizaciones: (f) => solicitar("/cotizaciones", { consulta: plano(f) }),
   obtenerCotizacion: (id) => solicitar(`/cotizaciones/${id}`),
   crearCotizacion: (datos) => solicitar("/cotizaciones", { metodo: "POST", json: datos }),
   siguienteNumero: () => solicitar("/cotizaciones/siguiente-numero"),
@@ -98,10 +103,10 @@ export const httpClient: ApiClient = {
   },
   listarClientes: () => solicitar("/clientes"),
   aniosDisponibles: () => solicitar("/metricas/anios"),
-  metricasResumen: (f) => solicitar("/metricas/resumen", { consulta: { ...f } }),
-  metricasPorPeriodo: (f) => solicitar("/metricas/por-periodo", { consulta: { ...f } }),
-  metricasDistribucion: (f) => solicitar("/metricas/distribucion", { consulta: { ...f } }),
-  opcionesFiltro: () => solicitar("/metricas/opciones"),
+  metricasResumen: (f) => solicitar("/metricas/resumen", { consulta: plano(f) }),
+  metricasPorPeriodo: (f) => solicitar("/metricas/por-periodo", { consulta: plano(f) }),
+  metricasDistribucion: (f) => solicitar("/metricas/distribucion", { consulta: plano(f) }),
+  campos: () => solicitar("/metricas/campos"),
   estadoDrive: () => solicitar("/google/estado"),
   autorizarDrive: () => solicitar("/google/autorizar", { metodo: "POST" }),
   definirCarpetaDrive: (carpeta) => solicitar("/google/carpeta", { metodo: "PUT", json: { carpeta } }),

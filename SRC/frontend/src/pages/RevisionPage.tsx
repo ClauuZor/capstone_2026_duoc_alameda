@@ -216,7 +216,7 @@ export function RevisionPage() {
   const enCurso = progreso.data?.estado === "en_curso";
 
   const refrescar = () => {
-    for (const clave of ["revision", "drive", "cotizaciones", "clientes", "anios", "metricas", "opciones-filtro"]) queryClient.invalidateQueries({ queryKey: [clave] });
+    for (const clave of ["revision", "drive", "cotizaciones", "clientes", "anios", "metricas", "campos"]) queryClient.invalidateQueries({ queryKey: [clave] });
   };
 
   // Al terminar una revisión en segundo plano, se actualizan las listas y los contadores.

@@ -80,13 +80,13 @@ export const mockClient: ApiClient = {
   metricasResumen: (f) => protegido(() => consultas.metricasResumen(f)),
   metricasPorPeriodo: (f) => protegido(() => consultas.metricasPorPeriodo(f)),
   metricasDistribucion: (f) => protegido(() => consultas.metricasDistribucion(f)),
-  opcionesFiltro: () => protegido(consultas.opcionesFiltro),
+  campos: () => protegido(consultas.campos),
 
   estadoDrive: () => protegido(() => ({ ...drive.estado })),
   // Sin Google real: la "autorización" vuelve directo a la sección con éxito (ruta interna).
   autorizarDrive: () =>
     protegido(() => {
-      drive.estado = { ...drive.estado, conectado: true, fecha_conexion: new Date().toISOString() };
+      drive.estado = { ...drive.estado, conectado: true, fecha_conexion: new Date().toISOString(), cuenta_google: "demo@gmail.com" };
       return { authorization_url: "/drive?drive=conectado" };
     }),
   definirCarpetaDrive: (carpeta) =>
@@ -98,7 +98,7 @@ export const mockClient: ApiClient = {
     }),
   desconectarDrive: () =>
     protegido(() => {
-      drive.estado = { ...drive.estado, conectado: false, fecha_conexion: null };
+      drive.estado = { ...drive.estado, conectado: false, fecha_conexion: null, cuenta_google: null };
     }),
   // El mock termina al instante: no hay PDF nuevos que procesar.
   sincronizarDrive: () =>

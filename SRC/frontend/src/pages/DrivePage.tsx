@@ -258,6 +258,11 @@ export function DrivePage() {
               <p className="flex items-center gap-2 font-medium">
                 <span className="size-2.5 rounded-full bg-vidrio" aria-hidden /> Conectado
               </p>
+              {e.cuenta_google && (
+                <p className="mt-1 text-sm">
+                  Con la cuenta <span className="font-medium break-all">{e.cuenta_google}</span>. Solo se leen las carpetas que esta cuenta puede ver.
+                </p>
+              )}
               {e.fecha_conexion && <p className="mt-1 text-sm text-texto-suave">Desde el {formatFechaHora(e.fecha_conexion)}</p>}
               <p className="mt-1 text-sm text-texto-suave">Acceso de solo lectura: Cotiza+ nunca modifica tus archivos.</p>
               {confirmarDesconexion ? (

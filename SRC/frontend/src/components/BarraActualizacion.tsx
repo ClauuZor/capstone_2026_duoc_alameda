@@ -5,7 +5,7 @@ import { useProgresoIngesta } from "../hooks/consultas";
 import { formatNumero } from "../lib/format";
 
 /** Consultas que cambian cuando entran cotizaciones nuevas. */
-const CLAVES = ["cotizaciones", "cotizacion", "metricas", "clientes", "anios", "opciones-filtro"];
+const CLAVES = ["cotizaciones", "cotizacion", "metricas", "clientes", "anios", "campos"];
 const CADA_MS = 15_000;
 
 const hora = (d: Date) => d.toLocaleTimeString("es-CL", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
