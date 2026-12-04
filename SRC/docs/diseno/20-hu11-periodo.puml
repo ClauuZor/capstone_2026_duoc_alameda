@@ -1,0 +1,21 @@
+@startuml secuencia-hu11
+!include _estilo.iuml
+autonumber
+skinparam maxMessageSize 190
+hide footbox
+title Cotiza+ · HU-11 · Ver métricas por período
+actor Usuario
+participant "Frontend\n(Resumen)" as FE
+participant "API\n/metricas" as API
+database PostgreSQL as DB
+
+Usuario -> FE : Período: 2025
+FE -> API : GET /metricas/por-periodo?anio=2025&granularidad=mes
+API -> DB : GROUP BY año, mes (cantidad y monto neto)
+API --> FE : [{periodo: "2025-01", cantidad, monto_neto}…]
+FE -> FE : completa los meses sin cotizaciones con 0
+FE --> Usuario : gráfico mes a mes (Monto / Cantidad)\ny tabla accesible
+Usuario -> FE : Período: Todos los años
+FE -> API : GET /metricas/por-periodo?granularidad=anio
+API --> FE : una barra por año
+@enduml

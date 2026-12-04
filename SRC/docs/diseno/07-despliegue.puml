@@ -1,0 +1,32 @@
+@startuml despliegue
+!include _estilo.iuml
+title Cotiza+ · Despliegue: producción (Railway + Netlify) y local (Docker Compose)
+
+package "Producción" {
+  node "Netlify" as NET {
+    artifact "Frontend compilado\n(npm run build → dist)" as DIST
+  }
+  node "Railway" as RW {
+    node "Contenedor backend\n(SRC/backend/Dockerfile)" as CB {
+      component "uvicorn + FastAPI" as API
+    }
+    database "PostgreSQL\n(servicio gestionado)" as PG
+  }
+}
+
+package "Local · maquinasVirtuales/docker-compose.yml" {
+  node "frontend\n(nginx, :8080)" as F
+  node "backend\n(FastAPI, :8000)" as B
+  database "db\n(postgres:17, volumen)" as D
+}
+
+actor Usuario
+cloud "Google Drive\ny Claude API" as EXT
+
+Usuario --> DIST : HTTPS
+DIST ..> API : HTTPS /api/v1 (CORS)
+API --> PG : DATABASE_URL (red privada)
+API --> EXT : HTTPS
+F ..> B : http://localhost:8000/api/v1
+B --> D : postgresql://db:5432
+@enduml

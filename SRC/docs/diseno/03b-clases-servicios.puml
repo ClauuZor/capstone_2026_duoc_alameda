@@ -1,97 +1,82 @@
 @startuml clases-servicios
 !include _estilo.iuml
 skinparam classAttributeIconSize 0
-title Cotiza+ · Diagrama de módulos: ingesta y servicios (app/services, app/api)
+title Cotiza+ · Diagrama de módulos: servicios y API (app/services, app/api)
 
-package "app.services.drive" {
-  class drive <<módulo>> {
-    + crear_flow(state, code_verifier): Flow
-    + servicio_drive(refresh_token)
-    + listar_pdfs(servicio, folder_id): list[dict]
-    + descargar(servicio, file_id): bytes
+package "app.services" {
+  class ingesta <<módulo>> {
+    + iniciar_sincronizacion(empresa_id, reintentar, reprocesar): Progreso
+    + analizar_pdf(contenido, rut, nombre, campos): Analisis
+    + guardar_analisis(db, empresa_id, ..., canonizador): estado
   }
-}
-
-package "app.services.extraccion" {
   class extraccion <<módulo>> {
-    + extraer_texto_pdf(pdf: bytes): str
+    + extraer_texto_pdf(pdf): str
     + extraer_cotizacion(texto, rut_empresa): DatosCotizacion
-    + extraer_numero / extraer_fecha / extraer_cliente
-    + extraer_montos / cuadrar_montos / extraer_items
-    + normalizar_rut(rut): str | None
+    + extraer_atributos / extraer_items / categoria_item
+  }
+  class extraccion_ia <<módulo>> {
+    + extraer_con_ia(pdf, rut, nombre, campos): DatosCotizacion
+    + comparar_con_ia(pdf_a, pdf_b): ComparacionIA
+  }
+  class etiquetas <<módulo>> {
+    + pares_etiquetados(lineas): dict
+    + normalizar(etiqueta): (clave, etiqueta)
+    + unir_atributos(*fuentes): dict
+  }
+  class atributos <<módulo>> {
+    + preparar(db, empresa_id, atributos, canonizador): dict
+    + perfil_campos(db, empresa_id): list[PerfilCampo]
+  }
+  class Canonizador {
+    + valor(clave, valor): str
+  }
+  class revision_ia <<módulo>> {
+    + iniciar_revision(empresa_id)
+    + aplicar_accion(db, documento, accion)
+  }
+  class cotizacion_manual <<módulo>> {
+    + siguiente_numero(db, empresa_id): str
+    + crear_cotizacion(db, empresa_id, datos): Cotizacion
+  }
+  class pdf_cotizacion <<módulo>> {
+    + generar_pdf(cotizacion, empresa, etiquetas): bytes
+  }
+  class drive <<módulo>> {
+    + listar_pdfs / descargar
+    + verificar_carpeta / cuenta_conectada
   }
   class DatosCotizacion <<dataclass>> {
-    numero, fecha, cliente_nombre, cliente_rut,
-    monto_neto, iva, total, items, metodo
-  }
-  class ExtraccionError <<exception>>
-  note bottom of extraccion
-    Respaldo con IA (HU-03): punto de conexión
-    en extraer_cotizacion, pendiente.
-  end note
-}
-
-package "app.services.ingesta" {
-  class ingesta <<módulo>> {
-    + sincronizar_empresa(db, empresa, reintentar_errores): ResumenIngesta
-    + sincronizar_todas(db)
-    + procesar_pdf(db, empresa, google_drive_id, nombre, contenido): Documento
-    + procesar_y_guardar(...): estado
+    numero, fecha, cliente, montos, items,
+    atributos: dict[etiqueta, valor], metodo
   }
 }
 
 package "app.api (FastAPI, /api/v1)" {
-  class auth <<router>> {
-    POST /auth/login
-    GET /auth/me
-  }
-  class cotizaciones <<router>> {
-    GET /cotizaciones
-    GET /cotizaciones/{id}
-  }
-  class clientes <<router>> {
-    GET /clientes
-  }
-  class metricas <<router>> {
-    GET /metricas/anios
-    GET /metricas/resumen
-    GET /metricas/por-periodo
-  }
-  class ingesta_api <<router>> {
-    POST /ingesta/sincronizar
-    GET /documentos
-  }
-  class google_drive <<router>> {
-    GET /google/estado
-    POST /google/autorizar
-    DELETE /google/conexion
-    GET /google/callback (público)
+  class routers <<routers>> {
+    auth · cotizaciones · clientes · metricas
+    ingesta · google_drive · revision
   }
   class deps <<módulo>> {
     + usuario_actual(token): Usuario
   }
 }
 
-package "app.core" {
-  class security <<módulo>> {
-    + hashear_password / verificar_password (bcrypt)
-    + crear_access_token / decodificar_access_token (JWT)
-    + cifrar / descifrar (Fernet)
-  }
-}
-
 ingesta --> drive
 ingesta --> extraccion
+ingesta --> extraccion_ia : si las reglas fallan
+ingesta --> atributos
+extraccion --> etiquetas
+extraccion_ia --> etiquetas
+atributos --> Canonizador
 extraccion ..> DatosCotizacion : crea
-extraccion ..> ExtraccionError : lanza
-ingesta_api --> ingesta
-google_drive --> drive
-google_drive --> security : cifra el token
-ingesta --> security : descifra el token
-auth --> security
-deps --> security
-cotizaciones --> deps
-clientes --> deps
-metricas --> deps
-ingesta_api --> deps
+extraccion_ia ..> DatosCotizacion : crea
+revision_ia --> ingesta
+revision_ia --> extraccion_ia
+cotizacion_manual --> atributos
+routers --> deps
+routers --> ingesta
+routers --> revision_ia
+routers --> cotizacion_manual
+routers --> pdf_cotizacion
+routers --> atributos
 @enduml

@@ -1,0 +1,29 @@
+@startuml secuencia-hu02
+!include _estilo.iuml
+autonumber
+skinparam maxMessageSize 190
+hide footbox
+title Cotiza+ · HU-02 · Extraer los datos con reglas
+participant "ingesta\n(hilo de descarga)" as ING
+participant "Google\nDrive API" as GD
+participant "extraccion" as EXT
+participant "etiquetas" as ET
+
+ING -> GD : files.get_media(id)
+GD --> ING : PDF (bytes)
+ING -> ING : SHA-256 del contenido
+ING -> EXT : extraer_texto_pdf(pdf) (pypdf, modo layout)
+EXT --> ING : texto
+ING -> EXT : extraer_cotizacion(texto, rut_empresa)
+EXT -> EXT : número, fecha, cliente y RUT (dígito verificador)
+EXT -> EXT : montos: neto + IVA = total
+EXT -> EXT : ítems (cantidad × precio ≈ subtotal), medidas y categoría
+EXT -> ET : pares_etiquetados(encabezado)
+ET --> EXT : {"Modelo": "Nórdico", "Comuna": "Ñuñoa"…}
+EXT -> ET : unir_atributos(reglas del rubro, genéricos)
+alt faltan datos o los montos no cuadran
+  EXT --> ING : ExtraccionError(motivo)
+else datos completos
+  EXT --> ING : DatosCotizacion(método = reglas)
+end
+@enduml

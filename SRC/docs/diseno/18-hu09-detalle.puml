@@ -1,0 +1,28 @@
+@startuml secuencia-hu09
+!include _estilo.iuml
+autonumber
+skinparam maxMessageSize 190
+hide footbox
+title Cotiza+ · HU-09 · Ver el detalle de una cotización y su PDF
+actor Usuario
+participant "Frontend\n(Detalle)" as FE
+participant "API" as API
+participant "Google\nDrive API" as GD
+participant "pdf_cotizacion" as PDF
+database PostgreSQL as DB
+
+Usuario -> FE : abre la cotización 9521
+FE -> API : GET /cotizaciones/{id}
+API -> DB : cotización, cliente, ítems y documento
+API --> FE : detalle (características, ítems, totales, origen)
+Usuario -> FE : Descargar PDF
+FE -> API : GET /cotizaciones/{id}/pdf?version=…
+alt original (importada)
+  API -> GD : files.get_media(documento)
+  GD --> API : PDF original
+else generado (o creada en Cotiza+)
+  API -> PDF : generar_pdf(cotización, empresa, etiquetas)
+  PDF --> API : PDF (reportlab)
+end
+API --> FE : application/pdf (adjunto)
+@enduml

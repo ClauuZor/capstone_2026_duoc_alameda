@@ -1,0 +1,27 @@
+@startuml secuencia-hu05
+!include _estilo.iuml
+autonumber
+skinparam maxMessageSize 190
+hide footbox
+title Cotiza+ · HU-05 · Iniciar y cerrar sesión
+actor Usuario
+participant "Frontend\n(Login)" as FE
+participant "API\n/auth" as API
+participant "security" as SEC
+database PostgreSQL as DB
+
+Usuario -> FE : correo y contraseña
+FE -> API : POST /auth/login (formulario)
+API -> DB : usuario por correo
+API -> SEC : verificar_password (bcrypt)
+alt credenciales inválidas
+  API --> FE : 401 "Correo o contraseña incorrectos"
+else válidas
+  API -> SEC : crear_access_token(sub, uid, empresa, exp 60 min)
+  API --> FE : access_token (JWT)
+  FE -> FE : guarda el token y redirige a la ruta pedida
+end
+== Cerrar sesión ==
+Usuario -> FE : Cerrar sesión
+FE -> FE : borra el token y vuelve al login
+@enduml

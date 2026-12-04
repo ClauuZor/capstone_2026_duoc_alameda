@@ -8,22 +8,24 @@ Fuentes PlantUML (`.puml`) e imágenes (`.png`) de los diagramas del Documento 0
 | `01b-casos-de-uso-ingesta.puml` | `casos-de-uso-ingesta.png` | Casos de uso, Épica 001 |
 | `02-modelo-er.puml` | `modelo-er.png` | Modelo entidad-relación |
 | `03a-clases-modelos.puml` | `clases-modelos.png` | Clases: modelos de datos |
-| `03b-clases-servicios.puml` | `clases-servicios.png` | Clases: ingesta y servicios |
-| `04-secuencia-ingesta.puml` | `secuencia-ingesta.png` | Secuencia: ingesta de una cotización |
-| `05-secuencia-consulta.puml` | `secuencia-consulta.png` | Secuencia: login y consulta |
-| `06-componentes.puml` | `componentes.png` | Componentes y despliegue |
+| `03b-clases-servicios.puml` | `clases-servicios.png` | Módulos: servicios y API |
+| `06-componentes.puml` | `componentes.png` | Componentes y comunicación entre servicios |
+| `07-despliegue.puml` | `despliegue.png` | Despliegue: Railway, Netlify y Docker Compose |
+| `10-hu01-detectar.puml` … `21-hu12-internet.puml` | `secuencia-hu01.png` … `secuencia-hu12.png` | Secuencia: una por historia de usuario (HU-01 a HU-12) |
+| `22-revision-ia.puml` | `secuencia-revision.png` | Secuencia: revisión con IA de errores y duplicados |
+| `23-crear-cotizacion.puml` | `secuencia-crear.png` | Secuencia: crear una cotización y descargarla en PDF |
 
 `_estilo.iuml` define los colores y la tipografía comunes.
 
 ## Regenerar las imágenes
 
-Con Java y Graphviz instalados y el jar de PlantUML descargado:
+Con Docker (sin instalar Java):
 
 ```bash
 cd SRC/docs/diseno
-java -jar plantuml.jar -tpng *.puml
+docker run --rm -v "$PWD:/data" -w /data plantuml/plantuml -tpng -charset UTF-8 "*.puml"
 ```
 
-También se puede usar la extensión "PlantUML" de VS Code (vista previa con Alt+D y exportación desde la paleta de comandos).
+En Git Bash de Windows, anteponer `MSYS_NO_PATHCONV=1` y usar `$(pwd -W)` en lugar de `$PWD`. También sirve la extensión "PlantUML" de VS Code.
 
-Los diagramas reflejan el backend implementado (`SRC/backend/app`): modelo **multiempresa** (cada usuario pertenece a una empresa y solo ve sus datos) y conexión con Google Drive mediante **OAuth 2.0 por empresa** (no cuenta de servicio). Las fuentes `.puml` se actualizaron el 15/11/2026; las imágenes `.png` deben regenerarse con los comandos de arriba antes de insertarlas en el Documento 05.
+Los diagramas reflejan el sistema implementado (diciembre 2026): modelo **multiempresa**, conexión con Google Drive mediante **OAuth 2.0 por empresa**, **IA de respaldo** y revisión con Claude, y **atributos por rubro** en una columna JSON.

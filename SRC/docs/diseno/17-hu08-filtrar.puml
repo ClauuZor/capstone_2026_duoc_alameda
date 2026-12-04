@@ -1,0 +1,21 @@
+@startuml secuencia-hu08
+!include _estilo.iuml
+autonumber
+skinparam maxMessageSize 190
+hide footbox
+title Cotiza+ · HU-08 · Filtrar por cliente, año y características
+actor Usuario
+participant "Frontend" as FE
+participant "API" as API
+database PostgreSQL as DB
+
+FE -> API : GET /metricas/campos
+API -> DB : perfil de atributos de la empresa
+API --> FE : campos relevantes con sus opciones
+FE --> Usuario : un selector por campo (según el rubro)
+Usuario -> FE : Año 2025 · Material PVC
+FE -> FE : URL ?anio=2025&material=PVC
+FE -> API : GET /cotizaciones?anio=2025&material=PVC
+API -> DB : … AND year(fecha) = 2025\nAND atributos @> '{"material": "PVC"}' (índice GIN)
+API --> FE : cotizaciones filtradas
+@enduml
