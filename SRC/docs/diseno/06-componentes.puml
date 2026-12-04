@@ -1,43 +1,50 @@
 @startuml componentes
 !include _estilo.iuml
-title Cotiza+ · Diagrama de componentes y despliegue
+title Cotiza+ · Componentes y comunicación entre servicios
 
 node "Navegador del usuario" {
-  component "Aplicación web\n(React + TypeScript)" as SPA
-  note right of SPA
-    Pantallas: Login, Resumen,
-    Cotizaciones, Detalle
-  end note
+  component "Aplicación web\n(React + TypeScript, SPA)" as SPA
 }
 
-node "Servidor de aplicación" {
+node "Netlify (CDN)" as NET {
+  artifact "Archivos estáticos\n(dist de Vite)" as DIST
+}
+
+node "Railway · contenedor Docker" {
   component "API REST\n(FastAPI, /api/v1)" as API
   component "Autenticación\n(JWT + bcrypt)" as AUTH
-  component "Consultas y\nmétricas" as CONS
+  component "Consultas, métricas\ny campos del rubro" as CONS
+  component "Cotizaciones\n(crear, PDF)" as COT
   component "Conexión Drive\n(OAuth 2.0 por empresa)" as OAUTH
-  component "Proceso de ingesta\n(manual o programado)" as ING
-  component "Extracción\n(reglas; IA de respaldo pendiente)" as EXT
+  component "Ingesta\n(hilo de fondo, descargas en paralelo)" as ING
+  component "Extracción\n(reglas + IA de respaldo)" as EXT
+  component "Revisión con IA\n(errores y duplicados)" as REV
   API --> AUTH
   API --> CONS
+  API --> COT
   API --> OAUTH
   API --> ING
+  API --> REV
   ING --> EXT
+  REV --> EXT
 }
 
-database "PostgreSQL" as DB
+database "PostgreSQL\n(Railway)" as DB
 
 cloud "Servicios externos" {
-  component "Google OAuth 2.0" as GOA
-  component "Google Drive API" as GD
-  component "Servicio de IA" as IA
+  component "Google OAuth 2.0\ny Drive API" as GD
+  component "Claude API\n(Anthropic)" as IA
 }
 
+DIST ..> SPA : descarga (HTTPS)
 SPA --> API : HTTPS · JSON\nBearer JWT (empresa en el token)
-CONS --> DB : SQL (filtrado por empresa)
-AUTH --> DB : SQL
-OAUTH --> GOA : autorización (PKCE)
-OAUTH --> DB : refresh token cifrado
-ING --> DB : SQL
-ING --> GD : OAuth de la empresa\n(drive.readonly)
-EXT ..> IA : pendiente
+CONS --> DB : SQL filtrado por empresa
+COT --> DB
+AUTH --> DB
+ING --> DB
+REV --> DB
+OAUTH --> GD : autorización (PKCE)
+ING --> GD : files.list / get_media\n(drive.readonly)
+EXT --> IA : PDF + esquema JSON\n(solo si las reglas fallan)
+REV --> IA : compara dos PDF
 @enduml

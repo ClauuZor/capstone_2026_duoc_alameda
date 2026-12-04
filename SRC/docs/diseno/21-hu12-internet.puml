@@ -1,0 +1,24 @@
+@startuml secuencia-hu12
+!include _estilo.iuml
+autonumber
+skinparam maxMessageSize 190
+hide footbox
+title Cotiza+ · HU-12 · Acceder a Cotiza+ desde internet
+actor Usuario
+participant "Netlify\n(CDN)" as NET
+participant "Frontend\n(navegador)" as FE
+participant "Railway\n(contenedor API)" as API
+database "PostgreSQL\n(Railway)" as DB
+
+Usuario -> NET : https://cotiza-plus.netlify.app
+NET --> FE : index.html + JS (cualquier ruta → index.html)
+FE -> API : HTTPS /api/v1/… (CORS: solo el dominio de Netlify)
+API -> DB : consulta (red privada de Railway)
+DB --> API : datos
+API --> FE : JSON
+note over API
+  Al desplegar, el contenedor aplica
+  las migraciones (alembic upgrade head)
+  y Railway comprueba /health.
+end note
+@enduml

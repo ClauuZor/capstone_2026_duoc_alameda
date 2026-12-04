@@ -1,0 +1,27 @@
+@startuml secuencia-crear
+!include _estilo.iuml
+autonumber
+skinparam maxMessageSize 190
+hide footbox
+title Cotiza+ · Crear una cotización y descargarla en PDF
+actor Usuario
+participant "Frontend\n(Nueva cotización)" as FE
+participant "API\n/cotizaciones" as API
+participant "cotizacion_manual" as CM
+database PostgreSQL as DB
+
+FE -> API : GET /cotizaciones/siguiente-numero
+API --> FE : "9521"
+Usuario -> FE : cliente, características e ítems
+FE -> FE : valida RUT y calcula totales en vivo
+FE -> API : POST /cotizaciones (JSON)
+API -> CM : crear_cotizacion(empresa, datos)
+CM -> CM : subtotales, neto − descuento, IVA 19 %
+CM -> DB : cliente existente o nuevo, cotización, ítems, atributos
+alt número ocupado
+  API --> FE : 409
+else creada
+  API --> FE : 201 CotizacionDetalle (origen = creada)
+  FE --> Usuario : detalle con "Descargar PDF"
+end
+@enduml

@@ -1,0 +1,27 @@
+@startuml secuencia-hu06
+!include _estilo.iuml
+autonumber
+skinparam maxMessageSize 190
+hide footbox
+title Cotiza+ · HU-06 · Proteger la API y la información
+participant "Frontend" as FE
+participant "API\n(cualquier ruta /api/v1)" as API
+participant "deps.usuario_actual" as DEP
+database PostgreSQL as DB
+
+FE -> API : GET /cotizaciones/42 (Bearer JWT)
+API -> DEP : validar token
+alt token ausente, vencido o alterado
+  DEP --> API : 401
+  API --> FE : 401 → el frontend cierra la sesión
+else token válido
+  DEP -> DB : usuario activo, misma empresa del token
+  DEP --> API : Usuario(empresa_id)
+  API -> DB : SELECT … WHERE id = 42 AND empresa_id = empresa del token
+  alt cotización de otra empresa
+    API --> FE : 404 (igual que si no existiera)
+  else propia
+    API --> FE : 200 CotizacionDetalle
+  end
+end
+@enduml

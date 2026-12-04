@@ -1,0 +1,33 @@
+@startuml secuencia-hu01
+!include _estilo.iuml
+autonumber
+skinparam maxMessageSize 190
+hide footbox
+title Cotiza+ · HU-01 · Detectar cotizaciones nuevas en Google Drive
+actor Usuario
+participant "Frontend\n(Google Drive)" as FE
+participant "API\n/ingesta" as API
+participant "ingesta" as ING
+participant "Google\nDrive API" as GD
+database PostgreSQL as DB
+
+Usuario -> FE : Sincronizar ahora
+FE -> API : POST /ingesta/sincronizar (JWT)
+API -> ING : iniciar_sincronizacion(empresa)
+ING -> DB : integración y carpeta de la empresa
+ING -> GD : files.get(carpeta) — ¿la cuenta la ve?
+alt carpeta inaccesible
+  ING --> API : IngestaNoDisponible(mensaje con la cuenta)
+  API --> FE : 409 + mensaje
+else carpeta válida
+  ING -> ING : inicia hilo de fondo
+  API --> FE : 202 Progreso(en_curso)
+  ING -> GD : files.list (solo PDF, paginado)
+  ING -> DB : google_drive_id ya registrados
+  ING -> ING : pendientes = nuevos (o con error si se reintenta)
+  loop cada 1,5 s mientras está en curso
+    FE -> API : GET /ingesta/progreso
+    API --> FE : revisados / total / procesados / errores
+  end
+end
+@enduml

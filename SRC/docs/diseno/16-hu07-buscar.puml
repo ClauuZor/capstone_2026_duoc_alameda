@@ -1,0 +1,19 @@
+@startuml secuencia-hu07
+!include _estilo.iuml
+autonumber
+skinparam maxMessageSize 190
+hide footbox
+title Cotiza+ · HU-07 · Buscar cotizaciones
+actor Usuario
+participant "Frontend\n(Cotizaciones)" as FE
+participant "API\n/cotizaciones" as API
+database PostgreSQL as DB
+
+Usuario -> FE : escribe "Pérez" en Buscar
+FE -> FE : espera 300 ms sin teclear y actualiza la URL (?q=Pérez)
+FE -> API : GET /cotizaciones?q=Pérez&page=1
+API -> DB : número, nombre, RUT (con y sin puntos)\no proyecto ILIKE '%Pérez%', de la empresa
+DB --> API : página + total
+API --> FE : Pagina<CotizacionResumen>
+FE --> Usuario : tabla con número, fecha, cliente,\ncaracterísticas y montos
+@enduml

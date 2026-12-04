@@ -1,0 +1,7 @@
+node_modules/
+dist/
+dist-demo/
+# Las variables de la imagen se pasan como argumentos de compilación, nunca desde archivos locales.
+.env
+.env.*
+*.tsbuildinfo

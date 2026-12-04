@@ -43,6 +43,16 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
+    @field_validator("database_url")
+    @classmethod
+    def _driver_postgres(cls, valor: str) -> str:
+        """Railway y otros servicios entregan "postgres://…" o "postgresql://…". SQLAlchemy 2.1 usa por
+        defecto el driver psycopg 3 para ese esquema, pero el proyecto instala psycopg2: se fija el driver."""
+        for prefijo in ("postgres://", "postgresql://"):
+            if valor.startswith(prefijo):
+                return "postgresql+psycopg2://" + valor[len(prefijo):]
+        return valor
+
     @field_validator("cors_origins", mode="before")
     @classmethod
     def _separar_origenes(cls, valor):

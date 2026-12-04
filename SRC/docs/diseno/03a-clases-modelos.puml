@@ -19,6 +19,7 @@ class Usuario {
 }
 class IntegracionGoogleDrive {
   refresh_token_encrypted: str
+  cuenta_google: str | None
   activa: bool
   fecha_conexion: datetime
 }
@@ -31,24 +32,35 @@ class Cliente {
   nombre: str
   rut: str | None
   email: str | None
+  telefono: str | None
 }
 class Cotizacion {
   id: int
   numero: str
   fecha: date
+  fecha_vencimiento: date | None
   subtotal: Decimal
   iva: Decimal
   total: Decimal
-  moneda: str
+  descuento: Decimal
+  proyecto: str | None
+  direccion: str | None
+  atributos: dict[str, str]
+}
+class CampoCotizacion {
+  clave: str
+  etiqueta: str
 }
 class ItemCotizacion {
   linea: int
-  codigo: str | None
   descripcion: str
   cantidad: Decimal
-  unidad: str | None
   precio_unitario: Decimal | None
   total: Decimal | None
+  denominacion: str | None
+  ancho_m / alto_m / m2: Decimal | None
+  categoria: str | None
+  es_servicio: bool
 }
 class Documento {
   google_drive_id: str
@@ -57,10 +69,11 @@ class Documento {
   estado: EstadoDocumento
   metodo_extraccion: str | None
   error: str | None
+  revision_veredicto: str | None
+  revision_resuelta: bool
   + url_drive: str | None
 }
 enum EstadoDocumento {
-  PENDIENTE
   PROCESADO
   DUPLICADO
   ERROR
@@ -71,9 +84,15 @@ Empresa "1" -- "0..1" IntegracionGoogleDrive
 Empresa "1" -- "0..*" OAuthEstado
 Empresa "1" -- "0..*" Cliente
 Empresa "1" -- "0..*" Cotizacion
+Empresa "1" -- "0..*" CampoCotizacion
 Empresa "1" -- "0..*" Documento
 Cliente "1" -- "0..*" Cotizacion
 Cotizacion "1" *-- "0..*" ItemCotizacion
 Cotizacion "0..1" -- "0..*" Documento
 Documento --> EstadoDocumento
+note right of Cotizacion::atributos
+  Características según el rubro:
+  {"material": "PVC", "comuna": "Ñuñoa"}
+  Sus nombres legibles están en CampoCotizacion.
+end note
 @enduml

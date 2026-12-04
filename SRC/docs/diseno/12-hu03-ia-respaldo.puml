@@ -1,0 +1,27 @@
+@startuml secuencia-hu03
+!include _estilo.iuml
+autonumber
+skinparam maxMessageSize 190
+hide footbox
+title Cotiza+ · HU-03 · Usar IA solo como respaldo de las reglas
+participant "ingesta" as ING
+participant "extraccion" as EXT
+participant "extraccion_ia" as IA
+participant "Claude API" as CL
+
+ING -> EXT : extraer_cotizacion(texto)
+EXT --> ING : ExtraccionError
+alt IA no configurada (sin ANTHROPIC_API_KEY)
+  ING -> ING : Analisis(error de las reglas)
+else IA disponible
+  ING -> IA : extraer_con_ia(pdf, rut, nombre, campos de la empresa)
+  IA -> CL : messages.create(PDF en base64,\nsalida JSON con esquema estricto)
+  CL --> IA : JSON (número, cliente, montos, ítems, atributos)
+  IA -> IA : a_datos(): RUT válido, montos que cuadran,\nmismos formatos que las reglas
+  alt la respuesta no es confiable
+    IA --> ING : ExtraccionError("Tampoco con IA…")
+  else válida
+    IA --> ING : DatosCotizacion(método = ia)
+  end
+end
+@enduml

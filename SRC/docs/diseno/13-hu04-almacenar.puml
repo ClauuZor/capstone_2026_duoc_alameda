@@ -1,0 +1,26 @@
+@startuml secuencia-hu04
+!include _estilo.iuml
+autonumber
+skinparam maxMessageSize 190
+hide footbox
+title Cotiza+ · HU-04 · Normalizar y almacenar sin duplicados
+participant "ingesta\n(hilo principal)" as ING
+participant "atributos" as AT
+database PostgreSQL as DB
+
+ING -> AT : preparar(atributos, canonizador)
+AT -> AT : clave estable, alias y misma escritura ("maipu" → "Maipú")
+AT -> DB : registrar etiquetas nuevas (campos_cotizacion)
+ING -> DB : ¿otro documento con el mismo hash?
+alt mismo contenido
+  ING -> DB : documento(estado = duplicado)
+else contenido nuevo
+  ING -> DB : ¿cotización con el mismo número?
+  alt número ya registrado
+    ING -> DB : documento(duplicado, apunta a la existente)
+  else nueva
+    ING -> DB : cliente (por RUT o nombre), cotización,\nítems, atributos y documento(procesado)
+  end
+end
+ING -> DB : COMMIT (uno por PDF)
+@enduml

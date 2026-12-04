@@ -1,0 +1,31 @@
+@startuml secuencia-revision
+!include _estilo.iuml
+autonumber
+skinparam maxMessageSize 190
+hide footbox
+title Cotiza+ · Revisión con IA de errores y duplicados
+actor Usuario
+participant "Frontend\n(Revisión con IA)" as FE
+participant "API\n/revision" as API
+participant "revision_ia" as REV
+participant "Google\nDrive API" as GD
+participant "Claude API" as CL
+database PostgreSQL as DB
+
+Usuario -> FE : Revisar pendientes con IA
+FE -> API : POST /revision/iniciar
+API -> REV : iniciar_revision(empresa) (hilo de fondo)
+loop cada documento con error o duplicado
+  REV -> GD : descarga el PDF (y el ya registrado)
+  alt error de extracción
+    REV -> REV : vuelve a leer con IA (HU-03)
+  else duplicado
+    REV -> CL : compara A (registrado) y B
+    CL --> REV : misma_cotizacion | version_modificada | cotizacion_distinta
+  end
+  REV -> DB : veredicto y explicación
+end
+Usuario -> FE : Usar esta versión / Registrar aparte / Mantener
+FE -> API : POST /revision/documentos/{id}/accion
+API -> DB : reemplaza, separa (nuevo número) o deja como duplicado
+@enduml

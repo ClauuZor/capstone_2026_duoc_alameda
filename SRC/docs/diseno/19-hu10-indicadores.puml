@@ -1,0 +1,27 @@
+@startuml secuencia-hu10
+!include _estilo.iuml
+autonumber
+skinparam maxMessageSize 190
+hide footbox
+title Cotiza+ · HU-10 · Ver indicadores comerciales
+actor Usuario
+participant "Frontend\n(Resumen)" as FE
+participant "API\n/metricas" as API
+database PostgreSQL as DB
+
+Usuario -> FE : abre el Resumen (año en curso)
+par consultas en paralelo
+  FE -> API : GET /metricas/resumen?anio=2026
+  API -> DB : cantidad, clientes, montos, m², instalación, descuentos
+  API --> FE : MetricasResumen
+else
+  FE -> API : GET /metricas/resumen?anio=2025 (comparación)
+  API --> FE : MetricasResumen del año anterior
+else
+  FE -> API : GET /metricas/distribucion?dimension=…
+  API -> DB : GROUP BY atributos->>dimension
+  API --> FE : ranking por monto
+end
+FE -> FE : arma "En pocas palabras" con los campos que informan
+FE --> Usuario : indicadores explicados y gráficos por característica
+@enduml
