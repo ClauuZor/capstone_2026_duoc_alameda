@@ -1,0 +1,11 @@
+# Nunca dentro de la imagen: credenciales y entornos locales.
+.env
+.env.*
+!.env.example
+venv/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+tests/
+scripts/

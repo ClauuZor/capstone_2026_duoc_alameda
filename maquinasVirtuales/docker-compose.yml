@@ -1,0 +1,61 @@
+# Entorno local completo de Cotiza+: PostgreSQL + API (FastAPI) + frontend (nginx).
+#
+# Desde la raíz del repositorio:
+#   docker compose -f maquinasVirtuales/docker-compose.yml up --build -d
+#   docker compose -f maquinasVirtuales/docker-compose.yml exec backend python -m app.cli seed-demo
+#
+# App: http://localhost:8080 · API: http://localhost:8000/docs
+# Las claves (SECRET_KEY, ENCRYPTION_KEY y, si se usan, Google y Anthropic) se leen de SRC/backend/.env.
+# En producción el backend corre en Railway y el frontend en Netlify (ver SRC/docs/despliegue.md).
+
+name: cotizaplus
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: cotizaplus
+      POSTGRES_USER: cotiza
+      POSTGRES_PASSWORD: cotiza-local
+    volumes:
+      - datos-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cotiza -d cotizaplus"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build: ../SRC/backend
+    env_file:
+      - path: ../SRC/backend/.env
+        required: false
+    # Estos valores reemplazan a los del .env: apuntan a la base y al frontend de este compose.
+    environment:
+      DATABASE_URL: postgresql://cotiza:cotiza-local@db:5432/cotizaplus
+      CORS_ORIGINS: http://localhost:8080,http://127.0.0.1:8080
+      FRONTEND_URL: http://localhost:8080
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  frontend:
+    build:
+      context: ../SRC/frontend
+      args:
+        VITE_API_BASE_URL: http://localhost:8000/api/v1
+    ports:
+      - "8080:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  datos-postgres:

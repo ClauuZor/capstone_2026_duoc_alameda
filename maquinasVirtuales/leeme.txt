@@ -1,0 +1,53 @@
+COTIZA+ · ARCHIVOS DE CONFIGURACIÓN DE DOCKER
+=============================================
+
+Cotiza+ usa tres contenedores: base de datos (PostgreSQL), backend (API FastAPI) y frontend (nginx).
+La misma imagen del backend se usa en local y en producción (Railway).
+
+LEVANTAR COTIZA+ (desde la raíz del repositorio, con Docker Desktop abierto)
+--------------------------------------------------------------------------
+    docker compose -f maquinasVirtuales/docker-compose.yml up -d
+
+Con este comando se levantan los tres servicios (base de datos, backend y frontend): no hace falta
+iniciar uvicorn ni npm run dev. La primera vez, o después de cambiar el código, agregar --build:
+
+    docker compose -f maquinasVirtuales/docker-compose.yml up --build -d
+
+Abrir la aplicación en http://localhost:8080 (la API queda en http://localhost:8000/docs).
+
+Ver el estado:   docker compose -f maquinasVirtuales/docker-compose.yml ps
+Apagar:          docker compose -f maquinasVirtuales/docker-compose.yml down
+
+ARCHIVOS
+--------
+maquinasVirtuales/docker-compose.yml   Orquesta los tres contenedores del entorno local completo:
+                                       red interna, volumen de datos, puertos, variables y orden de
+                                       arranque (db -> backend -> frontend, con chequeos de salud).
+
+SRC/backend/Dockerfile                 Imagen del backend: python:3.13-slim, dependencias, usuario sin
+                                       privilegios. Al arrancar aplica las migraciones (alembic upgrade
+                                       head) y levanta la API en el puerto PORT (8000 por defecto).
+SRC/backend/.dockerignore              Deja fuera de la imagen el .env, el venv y las pruebas.
+SRC/backend/railway.json               Producción: Railway construye con ese Dockerfile y revisa /health.
+
+SRC/frontend/Dockerfile                Imagen del frontend en dos etapas: compila con Node 22 (Vite) y
+                                       sirve los archivos con nginx 1.27.
+SRC/frontend/nginx.conf                nginx: toda ruta vuelve a index.html (React Router) y caché de assets.
+SRC/frontend/.dockerignore             Deja fuera node_modules, dist y los .env.
+
+netlify.toml                           Producción del frontend en Netlify (no usa Docker).
+
+Los Dockerfile quedan junto al código de cada servicio porque Docker y Railway construyen la imagen
+desde esa carpeta (contexto de construcción): Railway solo ve la carpeta SRC/backend.
+
+USO (desde la raíz del repositorio, con Docker Desktop abierto)
+---------------------------------------------------------------
+1. Copiar SRC/backend/.env.example a SRC/backend/.env y completar SECRET_KEY y ENCRYPTION_KEY.
+2. docker compose -f maquinasVirtuales/docker-compose.yml up --build -d
+3. docker compose -f maquinasVirtuales/docker-compose.yml exec backend python -m app.cli seed-demo
+4. Abrir http://localhost:8080  (usuario demo@cotiza.test, contraseña demo1234)
+   API y documentación: http://localhost:8000/docs
+5. Apagar: docker compose -f maquinasVirtuales/docker-compose.yml down
+   (los datos quedan en el volumen; "down -v" los borra)
+
+Guía completa de despliegue (local, Railway y Netlify): SRC/docs/despliegue.md
