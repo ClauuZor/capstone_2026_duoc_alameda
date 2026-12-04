@@ -16,9 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
-import re
 import threading
-import unicodedata
 from collections import Counter
 from collections.abc import Iterator
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
@@ -39,7 +37,9 @@ from app.models.integracion_google_drive import IntegracionGoogleDrive
 from app.models.item_cotizacion import ItemCotizacion
 from app.schemas.ingesta import ResumenIngesta
 from app.services import drive
+from app.services.atributos import Canonizador, etiquetas_empresa, preparar
 from app.services.extraccion import DatosCotizacion, ExtraccionError, extraer_cotizacion, extraer_texto_pdf
+from app.services.extraccion_ia import extraer_con_ia
 
 log = logging.getLogger(__name__)
 
@@ -71,16 +71,32 @@ class Analisis:
     error: str | None = None
 
 
-def analizar_pdf(contenido: bytes, rut_empresa: str | None) -> Analisis:
-    """Hash + extracción. No toca la base, así que puede correr en paralelo."""
+def analizar_pdf(
+    contenido: bytes, rut_empresa: str | None, nombre_archivo: str | None = None, campos_conocidos: list[str] | None = None
+) -> Analisis:
+    """Hash + extracción. No toca la base, así que puede correr en paralelo.
+
+    Primero las reglas; solo si fallan, el respaldo con IA (HU-03), cuando está configurado.
+    `campos_conocidos`: nombres de los atributos que ya usa la empresa, para que la IA los reutilice.
+    """
     hash_archivo = hashlib.sha256(contenido).hexdigest()
     try:
         return Analisis(hash_archivo, datos=extraer_cotizacion(extraer_texto_pdf(contenido), rut_empresa))
     except ExtraccionError as e:
-        return Analisis(hash_archivo, error=str(e))
+        error_reglas = str(e)
     except Exception:
         log.exception("Error inesperado leyendo un PDF")
-        return Analisis(hash_archivo, error="Error inesperado al leer el PDF")
+        error_reglas = "Error inesperado al leer el PDF"
+
+    if not settings.ia_disponible:
+        return Analisis(hash_archivo, error=error_reglas)
+    try:
+        return Analisis(hash_archivo, datos=extraer_con_ia(contenido, rut_empresa, nombre_archivo, campos_conocidos))
+    except ExtraccionError as e:
+        return Analisis(hash_archivo, error=f"{error_reglas}. IA: {e}")
+    except Exception:
+        log.exception("Error inesperado en el respaldo con IA")
+        return Analisis(hash_archivo, error=f"{error_reglas}. IA: error inesperado")
 
 
 # --------------------------------------------------------------------------- guardado (un solo hilo)
@@ -128,40 +144,17 @@ def _items_desde(datos: DatosCotizacion) -> list[ItemCotizacion]:
     ]
 
 
-def clave_texto(texto: str) -> str:
-    """Para comparar nombres sin tildes, mayúsculas ni puntos: "Ramírez H." == "ramirez h"."""
-    sin_tildes = "".join(c for c in unicodedata.normalize("NFD", texto) if unicodedata.category(c) != "Mn")
-    return re.sub(r"[^a-z0-9ñ]+", " ", sin_tildes.lower()).strip()
-
-
-def con_tildes(texto: str) -> int:
-    return sum(1 for c in texto if ord(c) > 127)
-
-
-def _canonizar(db: Session, empresa_id: int, campo: str, valor: str | None) -> str | None:
-    """Si ya existe el mismo valor escrito distinto (tildes, mayúsculas), usa una sola escritura:
-    la que tiene tildes ("Maipú" antes que "Maipu")."""
-    if not valor:
-        return valor
-    columna = getattr(Cotizacion, campo)
-    existentes = db.scalars(
-        select(columna).where(Cotizacion.empresa_id == empresa_id, columna.is_not(None)).group_by(columna).order_by(func.count().desc())
-    ).all()
-    clave = clave_texto(valor)
-    iguales = [e for e in existentes if clave_texto(e) == clave] + [valor]
-    return max(iguales, key=con_tildes)
-
-
-def _asignar_datos(cotizacion: Cotizacion, datos: DatosCotizacion) -> None:
-    """Copia fecha, montos, atributos e ítems extraídos a la cotización."""
+def _asignar_datos(cotizacion: Cotizacion, datos: DatosCotizacion, atributos: dict[str, str]) -> None:
+    """Copia fecha, montos, atributos (ya preparados con app.services.atributos) e ítems a la cotización."""
     cotizacion.fecha = datos.fecha
     cotizacion.subtotal = datos.monto_neto
     cotizacion.iva = datos.iva
     cotizacion.total = datos.total
     cotizacion.descuento = datos.descuento
-    for campo in ("fecha_vencimiento", "tipo_cliente", "comuna", "direccion", "proyecto", "material", "color", "vidrio", "vendedor"):
+    for campo in ("fecha_vencimiento", "direccion", "proyecto"):
         valor = getattr(datos, campo)
         setattr(cotizacion, campo, valor[:255] if isinstance(valor, str) else valor)
+    cotizacion.atributos = atributos
     cotizacion.items = _items_desde(datos)
 
 
@@ -180,15 +173,14 @@ def _aplicar_analisis(
     nombre_archivo: str,
     analisis: Analisis,
     reprocesar: bool = False,
+    canonizador: Canonizador | None = None,
 ) -> Documento:
     """Deja el Documento procesado o duplicado. Lanza ExtraccionError si el análisis falló. No hace commit.
 
     Con `reprocesar`, un documento ya procesado actualiza su cotización con lo que se extrajo ahora
     (útil cuando mejoran las reglas). Si la nueva extracción falla, se conserva lo anterior.
     """
-    if analisis.datos:
-        for campo in ("vendedor", "comuna"):
-            setattr(analisis.datos, campo, _canonizar(db, empresa_id, campo, getattr(analisis.datos, campo)))
+    atributos = preparar(db, empresa_id, analisis.datos.atributos, canonizador) if analisis.datos else {}
 
     documento = db.scalar(
         select(Documento).where(Documento.empresa_id == empresa_id, Documento.google_drive_id == google_drive_id)
@@ -198,7 +190,7 @@ def _aplicar_analisis(
         db.add(documento)
     elif documento.estado in (EstadoDocumento.PROCESADO, EstadoDocumento.DUPLICADO):
         if reprocesar and documento.estado == EstadoDocumento.PROCESADO and documento.cotizacion and analisis.datos:
-            _asignar_datos(documento.cotizacion, analisis.datos)
+            _asignar_datos(documento.cotizacion, analisis.datos, atributos)
             _completar_contacto(documento.cotizacion.cliente, analisis.datos)
             documento.metodo_extraccion = analisis.datos.metodo
             documento.fecha_procesamiento = _ahora()
@@ -241,7 +233,7 @@ def _aplicar_analisis(
     cliente = _obtener_o_crear_cliente(db, empresa_id, datos)
     _completar_contacto(cliente, datos)
     cotizacion = Cotizacion(empresa_id=empresa_id, numero=datos.numero, cliente_id=cliente.id, moneda="CLP")
-    _asignar_datos(cotizacion, datos)
+    _asignar_datos(cotizacion, datos, atributos)
     db.add(cotizacion)
     db.flush()
 
@@ -265,12 +257,28 @@ def _registrar_error(db: Session, empresa_id: int, google_drive_id: str, nombre_
 
 
 def guardar_analisis(
-    db: Session, empresa_id: int, *, google_drive_id: str, nombre_archivo: str, analisis: Analisis, reprocesar: bool = False
+    db: Session,
+    empresa_id: int,
+    *,
+    google_drive_id: str,
+    nombre_archivo: str,
+    analisis: Analisis,
+    reprocesar: bool = False,
+    canonizador: Canonizador | None = None,
 ) -> str:
-    """Guarda el resultado de un PDF con commit propio. Devuelve el estado final del documento."""
+    """Guarda el resultado de un PDF con commit propio. Devuelve el estado final del documento.
+
+    En una sincronización conviene pasar un mismo `canonizador` para todos los PDF (ver Canonizador).
+    """
     try:
         documento = _aplicar_analisis(
-            db, empresa_id, google_drive_id=google_drive_id, nombre_archivo=nombre_archivo, analisis=analisis, reprocesar=reprocesar
+            db,
+            empresa_id,
+            google_drive_id=google_drive_id,
+            nombre_archivo=nombre_archivo,
+            analisis=analisis,
+            reprocesar=reprocesar,
+            canonizador=canonizador,
         )
         db.commit()
         return documento.estado
@@ -288,7 +296,7 @@ def guardar_analisis(
 
 def procesar_y_guardar(db: Session, empresa: Empresa, *, google_drive_id: str, nombre_archivo: str, contenido: bytes) -> str:
     """Procesa un PDF ya descargado (usado por la CLI con archivos locales)."""
-    analisis = analizar_pdf(contenido, empresa.rut)
+    analisis = analizar_pdf(contenido, empresa.rut, nombre_archivo)
     return guardar_analisis(db, empresa.id, google_drive_id=google_drive_id, nombre_archivo=nombre_archivo, analisis=analisis)
 
 
@@ -307,6 +315,7 @@ def _descargar_y_analizar(
     archivos: list[dict],
     rut_empresa: str | None,
     cancelar: threading.Event | None = None,
+    campos_conocidos: list[str] | None = None,
 ) -> Iterator[ResultadoArchivo]:
     """Descarga y analiza en varios hilos; entrega los resultados a medida que terminan.
 
@@ -326,7 +335,7 @@ def _descargar_y_analizar(
         except Exception:
             log.warning("No se pudo descargar %s", archivo["id"], exc_info=True)
             return ResultadoArchivo(archivo, error_descarga="No se pudo descargar desde Drive")
-        return ResultadoArchivo(archivo, analisis=analizar_pdf(contenido, rut_empresa))
+        return ResultadoArchivo(archivo, analisis=analizar_pdf(contenido, rut_empresa, archivo["name"], campos_conocidos))
 
     pendientes = iter(archivos)
     with ThreadPoolExecutor(max_workers=hilos, thread_name_prefix="ingesta") as pool:
@@ -379,21 +388,32 @@ class Progreso:
             self.errores += 1
 
 
-def _preparar(db: Session, empresa: Empresa) -> tuple[str, str]:
-    """Valida la configuración y devuelve (refresh_token, carpeta)."""
+def refresh_token_empresa(db: Session, empresa_id: int) -> str:
+    """Refresh token de Google Drive de la empresa, o IngestaNoDisponible si no está conectada."""
     if not settings.google_configurado:
         raise IngestaNoDisponible("Google Drive no está configurado en el servidor")
     integracion = db.scalar(
         select(IntegracionGoogleDrive).where(
-            IntegracionGoogleDrive.empresa_id == empresa.id, IntegracionGoogleDrive.activa.is_(True)
+            IntegracionGoogleDrive.empresa_id == empresa_id, IntegracionGoogleDrive.activa.is_(True)
         )
     )
     if integracion is None:
         raise IngestaNoDisponible("La empresa no ha conectado Google Drive")
+    return descifrar(integracion.refresh_token_encrypted)
+
+
+def _preparar(db: Session, empresa: Empresa) -> tuple[str, str]:
+    """Valida la configuración y devuelve (refresh_token, carpeta)."""
+    refresh_token = refresh_token_empresa(db, empresa.id)
     carpeta = empresa.google_drive_folder_id or settings.google_drive_folder_id
     if not carpeta:
         raise IngestaNoDisponible("La empresa no tiene una carpeta de Google Drive configurada")
-    return descifrar(integracion.refresh_token_encrypted), carpeta
+    try:
+        drive.verificar_carpeta(drive.servicio_drive(refresh_token), carpeta)
+    except drive.CarpetaInaccesible as e:
+        integracion = db.scalar(select(IntegracionGoogleDrive).where(IntegracionGoogleDrive.empresa_id == empresa.id))
+        raise IngestaNoDisponible(drive.mensaje_carpeta(str(e), integracion.cuenta_google if integracion else None)) from e
+    return refresh_token, carpeta
 
 
 def sincronizar_empresa(
@@ -434,7 +454,10 @@ def sincronizar_empresa(
         log.info("Ingesta empresa %s: %s PDF, %s por procesar", empresa.id, len(archivos), len(pendientes))
 
         empresa_id, rut = empresa.id, empresa.rut
-        for r in _descargar_y_analizar(refresh_token, pendientes, rut, progreso.cancelar):
+        # Una sola instancia para todos los PDF: unifica escrituras sin consultar la base en cada uno.
+        canonizador = Canonizador(db, empresa_id)
+        campos = etiquetas_empresa(db, empresa_id)
+        for r in _descargar_y_analizar(refresh_token, pendientes, rut, progreso.cancelar, campos):
             if r.error_descarga:
                 _registrar_error(db, empresa_id, r.archivo["id"], r.archivo["name"], r.error_descarga)
                 db.commit()
@@ -447,6 +470,7 @@ def sincronizar_empresa(
                     nombre_archivo=r.archivo["name"],
                     analisis=r.analisis,
                     reprocesar=reprocesar,
+                    canonizador=canonizador,
                 )
                 progreso.contar(estado)
 

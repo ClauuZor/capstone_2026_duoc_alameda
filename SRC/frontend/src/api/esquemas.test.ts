@@ -14,6 +14,6 @@ describe("esquemas del contrato", () => {
     expectTypeOf<z.infer<typeof E.MetricasResumen>>().toEqualTypeOf<T.MetricasResumen>();
     expectTypeOf<z.infer<typeof E.MetricaPeriodo>>().toEqualTypeOf<T.MetricaPeriodo>();
     expectTypeOf<z.infer<typeof E.MetricaDistribucion>>().toEqualTypeOf<T.MetricaDistribucion>();
-    expectTypeOf<z.infer<typeof E.OpcionesFiltro>>().toEqualTypeOf<T.OpcionesFiltro>();
+    expectTypeOf<z.infer<typeof E.CampoDetectado>>().toEqualTypeOf<T.CampoDetectado>();
   });
 });

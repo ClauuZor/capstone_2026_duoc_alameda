@@ -15,6 +15,7 @@ from app.api.cotizaciones import router as cotizaciones_router
 from app.api.google_drive import google_callback, router as google_router
 from app.api.ingesta import router as ingesta_router
 from app.api.metricas import router as metricas_router
+from app.api.revision import router as revision_router
 from app.core.config import settings
 from app.db.database import SessionLocal, engine
 from app.services.ingesta import sincronizar_todas
@@ -62,6 +63,8 @@ app.add_middleware(
     allow_origins=settings.cors_origins,
     allow_methods=["GET", "POST", "PUT", "DELETE"],
     allow_headers=["Authorization", "Content-Type"],
+    # Para que el frontend lea el nombre del PDF descargado.
+    expose_headers=["Content-Disposition"],
 )
 
 
@@ -73,7 +76,7 @@ async def error_inesperado(request: Request, exc: Exception):
 
 
 api_v1 = APIRouter(prefix="/api/v1")
-for router in (auth_router, cotizaciones_router, clientes_router, metricas_router, ingesta_router, google_router):
+for router in (auth_router, cotizaciones_router, clientes_router, metricas_router, ingesta_router, google_router, revision_router):
     api_v1.include_router(router)
 app.include_router(api_v1)
 

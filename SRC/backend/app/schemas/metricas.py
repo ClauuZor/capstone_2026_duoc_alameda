@@ -27,12 +27,18 @@ class MetricaDistribucion(BaseModel):
     monto_neto: int
 
 
-class OpcionesFiltro(BaseModel):
-    """Valores existentes de cada atributo, del más al menos frecuente."""
+class CampoDetectado(BaseModel):
+    """Un atributo que aparece en las cotizaciones de la empresa (detectado al extraer)."""
 
-    material: list[str]
-    color: list[str]
-    vidrio: list[str]
-    comuna: list[str]
-    vendedor: list[str]
-    tipo_cliente: list[str]
+    clave: str
+    """Nombre en la API: parámetro de filtro (?clave=valor) y `dimension` de /distribucion."""
+    etiqueta: str
+    """Nombre para mostrar: "Tipo de cliente"."""
+    cotizaciones: int
+    """En cuántas cotizaciones aparece."""
+    valores_distintos: int
+    relevante: bool
+    """Sirve para filtrar y graficar: aparece seguido y agrupa (pocos valores distintos).
+    Los no relevantes (notas, códigos casi únicos) solo se muestran en el detalle."""
+    opciones: list[str]
+    """Valores del más al menos frecuente (hasta 60), solo en los relevantes."""

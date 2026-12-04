@@ -10,8 +10,10 @@ import { CotizacionDetallePage } from "./pages/CotizacionDetallePage";
 import { CotizacionesPage } from "./pages/CotizacionesPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { DrivePage } from "./pages/DrivePage";
+import { RevisionPage } from "./pages/RevisionPage";
 import { LoginPage } from "./pages/LoginPage";
 import { NoEncontradaPage } from "./pages/NoEncontradaPage";
+import { NuevaCotizacionPage } from "./pages/NuevaCotizacionPage";
 
 export const rutas: RouteObject[] = [
   { path: "/login", element: <LoginPage />, errorElement: <ErrorInesperado /> },
@@ -26,8 +28,10 @@ export const rutas: RouteObject[] = [
     children: [
       { index: true, element: <DashboardPage /> },
       { path: "cotizaciones", element: <CotizacionesPage /> },
+      { path: "cotizaciones/nueva", element: <NuevaCotizacionPage /> },
       { path: "cotizaciones/:id", element: <CotizacionDetallePage /> },
       { path: "drive", element: <DrivePage /> },
+      { path: "revision", element: <RevisionPage /> },
       { path: "*", element: <NoEncontradaPage /> },
     ],
   },

@@ -50,6 +50,8 @@ class EstadoDrive(BaseModel):
     carpeta_configurada: bool
     carpeta_id: str | None
     fecha_conexion: datetime | None
+    cuenta_google: str | None = None
+    """Correo de la cuenta de Google conectada."""
 
 
 class CarpetaDrive(BaseModel):

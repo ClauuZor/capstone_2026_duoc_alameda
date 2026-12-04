@@ -258,6 +258,11 @@ export function DrivePage() {
               <p className="flex items-center gap-2 font-medium">
                 <span className="size-2.5 rounded-full bg-vidrio" aria-hidden /> Conectado
               </p>
+              {e.cuenta_google && (
+                <p className="mt-1 text-sm">
+                  Con la cuenta <span className="font-medium break-all">{e.cuenta_google}</span>. Solo se leen las carpetas que esta cuenta puede ver.
+                </p>
+              )}
               {e.fecha_conexion && <p className="mt-1 text-sm text-texto-suave">Desde el {formatFechaHora(e.fecha_conexion)}</p>}
               <p className="mt-1 text-sm text-texto-suave">Acceso de solo lectura: Cotiza+ nunca modifica tus archivos.</p>
               {confirmarDesconexion ? (
@@ -393,6 +398,9 @@ export function DrivePage() {
                         <span className={`inline-block rounded-full px-2.5 py-0.5 text-sm font-medium ${ESTADOS[d.estado].clase}`}>{ESTADOS[d.estado].texto}</span>
                       </td>
                       <td className="px-4 py-3 text-sm">
+                        {d.metodo_extraccion === "ia" && (
+                          <span className="mb-1 inline-block rounded-full bg-hundido px-2 py-0.5 text-xs font-medium text-texto-suave">Leída con IA</span>
+                        )}
                         {d.error && <p className="text-texto-suave">{d.error}</p>}
                         {d.cotizacion_id && (
                           <Link to={`/cotizaciones/${d.cotizacion_id}`} className="font-medium text-vidrio hover:underline">

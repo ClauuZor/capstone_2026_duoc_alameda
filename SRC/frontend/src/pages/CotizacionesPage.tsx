@@ -4,10 +4,11 @@ import type { FiltrosCotizaciones } from "../api/types";
 import { Campo, Encabezado, Entrada, Selector } from "../components/Controles";
 import { EstadoCarga, EstadoError, EstadoVacio } from "../components/Estados";
 import { Paginacion } from "../components/Paginacion";
-import { useAnios, useClientes, useCotizaciones } from "../hooks/consultas";
+import { useAnios, useCamposRelevantes, useClientes, useCotizaciones } from "../hooks/consultas";
 import { useTitulo } from "../hooks/useTitulo";
-import { FiltrosAtributos, resumenProducto } from "../components/FiltrosAtributos";
-import { escribirFiltros, hayFiltrosActivos, hayFiltrosAtributo, leerFiltros } from "../lib/filtros";
+import { BarraActualizacion } from "../components/BarraActualizacion";
+import { FiltrosAtributos } from "../components/FiltrosAtributos";
+import { conAtributo, escribirFiltros, hayFiltrosActivos, hayFiltrosAtributo, leerFiltros } from "../lib/filtros";
 import { formatCLP, formatFecha, plural } from "../lib/format";
 
 export function CotizacionesPage() {
@@ -36,12 +37,25 @@ export function CotizacionesPage() {
   }
 
   const datos = cotizaciones.data;
+  // Columnas con los atributos más presentes de la empresa (según su rubro).
+  const columnas = useCamposRelevantes().relevantes.slice(0, 4);
   const activos = hayFiltrosActivos(filtros);
   const abrir = (id: number) => navegar(`/cotizaciones/${id}`, { state: { volverA: ubicacion.search } });
 
   return (
     <>
-      <Encabezado titulo="Cotizaciones" descripcion="Busca por número de cotización, nombre o RUT del cliente, o por el proyecto." />
+      <Encabezado
+        titulo="Cotizaciones"
+        descripcion="Busca por número de cotización, nombre o RUT del cliente, o por el proyecto."
+        extra={
+          <div className="flex flex-wrap items-center justify-end gap-3">
+            <BarraActualizacion />
+            <Link to="/cotizaciones/nueva" className="rounded-md bg-vidrio px-4 py-1.5 font-semibold text-white hover:bg-vidrio-fuerte dark:text-fondo">
+              + Nueva cotización
+            </Link>
+          </div>
+        }
+      />
 
       <section aria-label="Filtros" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[2fr_2fr_1fr_auto] lg:items-end">
         <Campo etiqueta="Buscar" id="buscar">
@@ -80,7 +94,7 @@ export function CotizacionesPage() {
       <details className="mt-3 rounded-lg border border-borde bg-superficie" open={hayFiltrosAtributo(filtros) || filtros.monto_min !== undefined || filtros.monto_max !== undefined}>
         <summary className="cursor-pointer px-4 py-2.5 font-medium select-none">Más filtros</summary>
         <section aria-label="Más filtros" className="grid gap-3 border-t border-borde p-4 sm:grid-cols-2 lg:grid-cols-4">
-          <FiltrosAtributos prefijo="cot" valores={filtros} alCambiar={actualizar} />
+          <FiltrosAtributos prefijo="cot" valores={filtros} alCambiar={(clave, valor) => actualizar({ atributos: conAtributo(filtros, clave, valor).atributos })} />
           <Campo etiqueta="Neto desde ($)" id="monto-min">
             <Entrada id="monto-min" type="number" min={0} step={100000} inputMode="numeric" defaultValue={filtros.monto_min ?? ""} key={`min-${filtros.monto_min}`} onBlur={(e) => actualizar({ monto_min: e.target.value === "" ? undefined : Number(e.target.value) })} placeholder="0" />
           </Campo>
@@ -114,16 +128,18 @@ export function CotizacionesPage() {
               {cotizaciones.isFetching && ", actualizando…"}
             </p>
             <div className={`overflow-x-auto rounded-lg border border-borde bg-superficie ${cotizaciones.isPlaceholderData ? "opacity-60" : ""}`}>
-              <table className="w-full min-w-[56rem] text-left">
+              <table className="w-full min-w-[60rem] text-left">
                 <caption className="sr-only">Listado de cotizaciones</caption>
                 <thead className="border-b border-borde text-sm text-texto-suave">
                   <tr>
                     <th scope="col" className="px-4 py-2.5 font-medium">Número</th>
                     <th scope="col" className="px-4 py-2.5 font-medium">Fecha</th>
                     <th scope="col" className="px-4 py-2.5 font-medium">Cliente</th>
-                    <th scope="col" className="px-4 py-2.5 font-medium">Producto</th>
-                    <th scope="col" className="px-4 py-2.5 font-medium">Comuna</th>
-                    <th scope="col" className="px-4 py-2.5 font-medium">Vendedor</th>
+                    {columnas.map((campo) => (
+                      <th key={campo.clave} scope="col" className="px-4 py-2.5 font-medium">
+                        {campo.etiqueta}
+                      </th>
+                    ))}
                     <th scope="col" className="px-4 py-2.5 text-right font-medium">Ítems</th>
                     <th scope="col" className="px-4 py-2.5 text-right font-medium">Neto</th>
                     <th scope="col" className="px-4 py-2.5 text-right font-medium">Total con IVA</th>
@@ -146,9 +162,11 @@ export function CotizacionesPage() {
                       <td className="max-w-[16rem] truncate px-4 py-3" title={c.cliente.nombre}>
                         {c.cliente.nombre}
                       </td>
-                      <td className="px-4 py-3 text-sm whitespace-nowrap text-texto-suave">{resumenProducto(c) || "—"}</td>
-                      <td className="max-w-[10rem] truncate px-4 py-3 text-sm text-texto-suave">{c.comuna ?? "—"}</td>
-                      <td className="px-4 py-3 text-sm whitespace-nowrap text-texto-suave">{c.vendedor ?? "—"}</td>
+                      {columnas.map((campo) => (
+                        <td key={campo.clave} className="max-w-[10rem] truncate px-4 py-3 text-sm text-texto-suave" title={c.atributos[campo.clave]}>
+                          {c.atributos[campo.clave] ?? "—"}
+                        </td>
+                      ))}
                       <td className="px-4 py-3 text-right tabular-nums">{c.cantidad_items}</td>
                       <td className="px-4 py-3 text-right whitespace-nowrap tabular-nums">{formatCLP(c.monto_neto)}</td>
                       <td className="px-4 py-3 text-right font-medium whitespace-nowrap tabular-nums">{formatCLP(c.total)}</td>

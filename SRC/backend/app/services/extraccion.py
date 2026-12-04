@@ -17,6 +17,8 @@ from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from io import BytesIO
 
+from app.services.etiquetas import pares_etiquetados, unir_atributos, valor_antes_de_etiqueta
+
 METODO_REGLAS = "reglas"
 TASA_IVA = Decimal("0.19")
 
@@ -52,16 +54,12 @@ class DatosCotizacion:
     total: int
     items: list[ItemExtraido] = field(default_factory=list)
     metodo: str = METODO_REGLAS
-    # Atributos comerciales (opcionales: los formatos antiguos no siempre los traen).
     fecha_vencimiento: date | None = None
-    tipo_cliente: str | None = None
-    comuna: str | None = None
     direccion: str | None = None
     proyecto: str | None = None
-    material: str | None = None
-    color: str | None = None
-    vidrio: str | None = None
-    vendedor: str | None = None
+    # Características de la venta, {etiqueta: valor}: "Material", "Comuna", "Modelo"… según el rubro.
+    # Las primeras que se agregan tienen prioridad (ver app.services.atributos.preparar).
+    atributos: dict[str, str] = field(default_factory=dict)
     descuento: int = 0
     cliente_telefono: str | None = None
     cliente_email: str | None = None
@@ -413,10 +411,23 @@ CATEGORIAS_ITEM = [
 ]
 
 
+# Palabras que abren una descripción sin decir qué producto es ("Suministro de…", "Item 3…").
+_SIN_PRODUCTO = {
+    "suministro", "fabricacion", "fabricación", "provision", "provisión", "confeccion", "confección",
+    "item", "ítem", "producto", "articulo", "artículo", "servicio", "trabajo", "partida", "cotizacion", "cotización",
+}
+
+
 def categoria_item(descripcion: str) -> tuple[str | None, bool]:
+    """Categoría del ítem: primero las del rubro vidrios y aluminio; si ninguna aplica, la primera
+    palabra que nombra el producto ("Escritorio melamina 120x60" -> "Escritorio"), para que el
+    gráfico de productos funcione en cualquier rubro."""
     for patron, categoria, servicio in CATEGORIAS_ITEM:
         if re.search(patron, descripcion, re.IGNORECASE):
             return categoria, servicio
+    for palabra in re.findall(r"[A-Za-zÁÉÍÓÚÑáéíóúñ]+", descripcion)[:4]:
+        if len(palabra) >= 4 and palabra.lower() not in _SIN_PRODUCTO:
+            return palabra.capitalize(), False
     return None, False
 
 
@@ -432,7 +443,8 @@ def _campo(lineas: list[str], etiqueta: str) -> str | None:
     for linea in lineas:
         m = patron.search(linea)
         if m:
-            valor = m.group(1).strip(" .,:;-")
+            # "Particular ESPECIALIDAD: X": lo que sigue es otra columna con su propia etiqueta.
+            valor = valor_antes_de_etiqueta(m.group(1)).strip(" .,:;-")
             if valor and valor.upper() not in ("N/A", "NA", "-"):
                 return valor
             return None
@@ -517,15 +529,18 @@ def extraer_atributos(texto: str, datos: "DatosCotizacion") -> None:
     )
     encabezado = lineas[:fin]
 
-    tipo = (_campo(encabezado, r"TIPO(?!\s+CTA)") or "").upper()
-    datos.tipo_cliente = {"PERSONAL": "PARTICULAR", "PERSONA": "PARTICULAR"}.get(tipo, tipo) or None
+    atributos: dict[str, str | None] = {}
+    # "TIPO: PARTICULAR" o "TIPO DE CLIENTE: …"; nunca "TIPO CTA", "Tipo de servicio" ni "Tipo de atención".
+    tipo = (_campo(encabezado, r"(?:TIPO(?:\s+DE)?\s+CLIENTE|TIPO(?!\s+(?:CTA|DE)\b))") or "").upper()
+    tipo = {"PERSONAL": "PARTICULAR", "PERSONA": "PARTICULAR"}.get(tipo, tipo)
+    atributos["Tipo de cliente"] = _titulo(tipo)
     datos.proyecto = _campo(encabezado, "PROYECTO")
     comuna = _campo(encabezado, "COMUNA")
     direccion = _campo(encabezado, r"DIRECCI[OÓ]N")
     # En el formato 2024 "DIRECCIÓN" contiene solo la comuna (sin números).
     if not comuna and direccion and not re.search(r"\d", direccion) and len(direccion) <= 30:
         comuna, direccion = direccion, None
-    datos.comuna = limpiar_comuna(comuna)
+    atributos["Comuna"] = limpiar_comuna(comuna)
     datos.direccion = direccion
 
     telefono = _campo(encabezado, r"TEL[EÉ]FONO")
@@ -535,7 +550,7 @@ def extraer_atributos(texto: str, datos: "DatosCotizacion") -> None:
     datos.cliente_email = correo.lower() if correo else None
 
     datos.fecha_vencimiento = _fecha_vencimiento(texto, datos.fecha)
-    datos.vendedor = _vendedor(lineas)
+    atributos["Vendedor"] = _vendedor(lineas)
 
     bruto = _ultimo_monto(texto, r"\bsub\s*-?\s*total(?:\s+neto)?")
     if bruto and bruto > datos.monto_neto:
@@ -550,14 +565,20 @@ def extraer_atributos(texto: str, datos: "DatosCotizacion") -> None:
     frase_vidrio = next((m.group(1) for l in lineas for m in [re.search(r"acristalamiento\s+ser[aá]\s+con\s+(.+)", l, re.IGNORECASE)] if m), None)
     descripciones = " ".join(i.descripcion for i in datos.items if not i.es_servicio)
 
-    datos.material = _primero([perfileria, frase_perf, datos.proyecto, descripciones], MATERIALES)
-    datos.vidrio = _primero([vidrios, frase_vidrio, datos.proyecto, descripciones], VIDRIOS)
-    if datos.material is None and datos.vidrio and (perfileria is None or perfileria.upper() == "N/A"):
-        datos.material = "Solo vidrio"
-    datos.color = _primero(
+    material = _primero([perfileria, frase_perf, datos.proyecto, descripciones], MATERIALES)
+    vidrio = _primero([vidrios, frase_vidrio, datos.proyecto, descripciones], VIDRIOS)
+    if material is None and vidrio and (perfileria is None or perfileria.upper() == "N/A"):
+        material = "Solo vidrio"
+    atributos["Material"] = material
+    atributos["Vidrio"] = vidrio
+    atributos["Color"] = _primero(
         [color_perf, frase_perf, datos.proyecto, descripciones],
         [(rf"\b{re.escape(c)}\b", _titulo(c)) for c in COLORES],
     )
+
+    # Cualquier otra etiqueta del encabezado ("MODELO: …", "FORMA DE PAGO: …"): así la extracción
+    # se adapta a cotizaciones de otros rubros. Las reglas de arriba tienen prioridad.
+    datos.atributos = unir_atributos(atributos, pares_etiquetados(encabezado))
 
 
 def extraer_items(texto: str) -> list[ItemExtraido]:

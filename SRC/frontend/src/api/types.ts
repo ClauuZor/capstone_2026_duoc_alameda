@@ -23,22 +23,13 @@ export interface ClienteResumen {
 }
 
 /**
- * Atributos comerciales extraídos del PDF. Son opcionales (null) porque los formatos
- * antiguos no siempre los traen.
+ * Características de la venta según el rubro de la empresa, {clave: valor}:
+ * {material: "PVC", comuna: "Ñuñoa"} en vidrios y aluminio, {modelo: "Nórdico"} en muebles…
+ * Se descubren al extraer; los nombres legibles están en GET /metricas/campos.
  */
-export interface AtributosCotizacion {
-  /** PARTICULAR, EMPRESA… */
-  tipo_cliente: string | null;
-  comuna: string | null;
-  /** PVC, Aluminio o Solo vidrio. */
-  material: string | null;
-  color: string | null;
-  /** Termopanel, Monolítico, Templado, Laminado… */
-  vidrio: string | null;
-  vendedor: string | null;
-}
+export type Atributos = Record<string, string>;
 
-export interface CotizacionResumen extends AtributosCotizacion {
+export interface CotizacionResumen {
   id: number;
   numero: string;
   fecha: string;
@@ -49,6 +40,7 @@ export interface CotizacionResumen extends AtributosCotizacion {
   total: number;
   /** Descuento aplicado sobre el subtotal (0 si no hay). */
   descuento: number;
+  atributos: Atributos;
 }
 
 export interface ItemCotizacion {
@@ -79,6 +71,8 @@ export interface DocumentoOrigen {
 export interface CotizacionDetalle extends CotizacionResumen {
   items: ItemCotizacion[];
   documento: DocumentoOrigen;
+  /** "importada": leída de un PDF de Drive; "creada": hecha en Cotiza+ con el formulario. */
+  origen: "importada" | "creada";
   proyecto: string | null;
   direccion: string | null;
   fecha_vencimiento: string | null;
@@ -95,17 +89,10 @@ export interface Pagina<T> {
   page_size: number;
 }
 
-/** Filtros por atributos, comunes al listado y a las métricas. */
+/** Filtros por atributo, comunes al listado y a las métricas. En la URL y en la API van como ?material=PVC. */
 export interface FiltrosAtributos {
-  material?: string;
-  color?: string;
-  vidrio?: string;
-  comuna?: string;
-  vendedor?: string;
-  tipo_cliente?: string;
+  atributos?: Atributos;
 }
-
-export const DIMENSIONES_ATRIBUTO = ["material", "color", "vidrio", "comuna", "vendedor", "tipo_cliente"] as const;
 
 /** El listado se ordena siempre por fecha descendente (desempate por id). */
 export interface FiltrosCotizaciones extends FiltrosAtributos {
@@ -139,7 +126,8 @@ export interface MetricasResumen {
   cotizaciones_con_instalacion: number;
 }
 
-export type Dimension = (typeof DIMENSIONES_ATRIBUTO)[number] | "cliente" | "producto";
+/** "cliente", "producto" (ítems por categoría) o la clave de un atributo. */
+export type Dimension = string;
 
 export interface MetricaDistribucion {
   clave: string;
@@ -148,8 +136,20 @@ export interface MetricaDistribucion {
   monto_neto: number;
 }
 
-/** Valores disponibles para cada filtro por atributo, del más al menos frecuente. */
-export type OpcionesFiltro = Record<(typeof DIMENSIONES_ATRIBUTO)[number], string[]>;
+/** Un atributo que aparece en las cotizaciones de la empresa (GET /metricas/campos). */
+export interface CampoDetectado {
+  /** Parámetro de filtro y dimensión de /metricas/distribucion. */
+  clave: string;
+  /** "Tipo de cliente". */
+  etiqueta: string;
+  /** En cuántas cotizaciones aparece. */
+  cotizaciones: number;
+  valores_distintos: number;
+  /** Sirve para filtrar y graficar (aparece seguido y agrupa). Los demás solo se ven en el detalle. */
+  relevante: boolean;
+  /** Valores del más al menos frecuente (solo en los relevantes). */
+  opciones: string[];
+}
 
 export type Granularidad = "mes" | "anio";
 
@@ -168,6 +168,8 @@ export interface EstadoDrive {
   carpeta_configurada: boolean;
   carpeta_id: string | null;
   fecha_conexion: string | null;
+  /** Correo de la cuenta de Google conectada: solo se leen las carpetas que esa cuenta puede ver. */
+  cuenta_google?: string | null;
 }
 
 /** Avance de la sincronización, que corre en segundo plano en el servidor. */
@@ -206,17 +208,108 @@ export interface FiltrosDocumentos {
   page_size: number;
 }
 
+/* ---------- Revisión con IA ---------- */
+
+export type VeredictoRevision =
+  | "recuperada"
+  | "sin_datos"
+  | "mismo_archivo"
+  | "misma_cotizacion"
+  | "version_modificada"
+  | "cotizacion_distinta"
+  | "fallo";
+
+export interface ResumenRevision {
+  errores: number;
+  duplicados: number;
+  /** Con error o duplicados que aún no se revisan con IA. */
+  pendientes: number;
+  /** Revisados que esperan una decisión (versión modificada o cotización distinta). */
+  por_decidir: number;
+  ia_disponible: boolean;
+  /** Documentos revisados por veredicto (persistente). */
+  por_veredicto: Partial<Record<VeredictoRevision, number>>;
+}
+
+export interface DocumentoRevision {
+  id: number;
+  nombre_archivo: string;
+  estado: EstadoDocumento;
+  error: string | null;
+  url_drive: string | null;
+  veredicto: VeredictoRevision | null;
+  detalle: string | null;
+  fecha_revision: string | null;
+  resuelta: boolean;
+  cotizacion: { id: number; numero: string; cliente: string } | null;
+  original_nombre: string | null;
+  original_url: string | null;
+}
+
+export type TipoListadoRevision = "por_decidir" | "errores" | "duplicados" | "revisados";
+
+export interface ProgresoRevision {
+  estado: "inactivo" | "en_curso" | "terminado" | "cancelado" | "fallido";
+  total: number;
+  revisados: number;
+  por_veredicto: Partial<Record<VeredictoRevision, number>>;
+  mensaje: string | null;
+  inicio: string | null;
+  fin: string | null;
+}
+
+export type AccionRevision = "mantener" | "reemplazar" | "separar";
+
+/** Datos del formulario "Nueva cotización" (POST /cotizaciones). */
+export interface CotizacionNueva {
+  /** Sin número se usa el siguiente correlativo. */
+  numero?: string | null;
+  fecha: string;
+  fecha_vencimiento?: string | null;
+  /** Se reutiliza el cliente con el mismo RUT (o, sin RUT, el mismo nombre). */
+  cliente: { nombre: string; rut?: string | null; email?: string | null; telefono?: string | null };
+  proyecto?: string | null;
+  direccion?: string | null;
+  /** {nombre del campo: valor}: uno existente ("Material") o uno nuevo. */
+  atributos: Record<string, string>;
+  descuento: number;
+  items: {
+    descripcion: string;
+    cantidad: number;
+    precio_unitario: number;
+    unidad?: string | null;
+    denominacion?: string | null;
+    /** En metros. */
+    ancho_m?: number | null;
+    alto_m?: number | null;
+  }[];
+}
+
+/**
+ * auto: el PDF original de Drive si existe (si no, uno generado);
+ * original: solo el de Drive; generado: uno nuevo con el formato de Cotiza+.
+ */
+export type VersionPdf = "auto" | "original" | "generado";
+
+export interface ArchivoDescargado {
+  blob: Blob;
+  nombre: string;
+}
+
 export interface ApiClient {
   login(email: string, password: string): Promise<TokenResponse>;
   me(): Promise<Usuario>;
   listarCotizaciones(filtros: FiltrosCotizaciones): Promise<Pagina<CotizacionResumen>>;
   obtenerCotizacion(id: number): Promise<CotizacionDetalle>;
+  crearCotizacion(datos: CotizacionNueva): Promise<CotizacionDetalle>;
+  siguienteNumero(): Promise<{ numero: string }>;
+  descargarPdf(id: number, version: VersionPdf): Promise<ArchivoDescargado>;
   listarClientes(): Promise<ClienteResumen[]>;
   aniosDisponibles(): Promise<number[]>;
   metricasResumen(filtros: FiltrosMetricas): Promise<MetricasResumen>;
   metricasPorPeriodo(filtros: FiltrosMetricas & { granularidad: Granularidad }): Promise<MetricaPeriodo[]>;
   metricasDistribucion(filtros: FiltrosMetricas & { dimension: Dimension; limite?: number }): Promise<MetricaDistribucion[]>;
-  opcionesFiltro(): Promise<OpcionesFiltro>;
+  campos(): Promise<CampoDetectado[]>;
   estadoDrive(): Promise<EstadoDrive>;
   /** Devuelve la URL de consentimiento de Google a la que hay que redirigir. */
   autorizarDrive(): Promise<{ authorization_url: string }>;
@@ -227,4 +320,11 @@ export interface ApiClient {
   progresoSincronizacion(): Promise<ProgresoIngesta>;
   cancelarSincronizacion(): Promise<ProgresoIngesta>;
   listarDocumentos(filtros: FiltrosDocumentos): Promise<Pagina<DocumentoIngesta>>;
+  resumenRevision(): Promise<ResumenRevision>;
+  listarRevision(tipo: TipoListadoRevision, page: number, page_size: number, veredicto?: VeredictoRevision): Promise<Pagina<DocumentoRevision>>;
+  iniciarRevision(): Promise<ProgresoRevision>;
+  progresoRevision(): Promise<ProgresoRevision>;
+  cancelarRevision(): Promise<ProgresoRevision>;
+  revisarDocumento(id: number): Promise<DocumentoRevision>;
+  aplicarAccionRevision(id: number, accion: AccionRevision): Promise<DocumentoRevision>;
 }

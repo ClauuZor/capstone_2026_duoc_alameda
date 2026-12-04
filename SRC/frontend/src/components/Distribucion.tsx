@@ -1,10 +1,8 @@
 import { useNavigate } from "react-router-dom";
 import type { Dimension, FiltrosMetricas } from "../api/types";
 import { useDistribucion } from "../hooks/consultas";
-import { escribirFiltros } from "../lib/filtros";
+import { conAtributo, escribirFiltros } from "../lib/filtros";
 import { formatCLP, formatCLPCorto, formatNumero, plural } from "../lib/format";
-
-const capitalizar = (s: string) => s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
 
 /**
  * Ranking de una dimensión como barras horizontales de una sola serie (un color: la categoría
@@ -37,7 +35,8 @@ export function Distribucion({
 
   const abrir = (clave: string) => {
     if (!filtrable) return;
-    navegar(`/cotizaciones?${escribirFiltros({ anio: filtros.anio, cliente_id: filtros.cliente_id, [dimension]: clave }).toString()}`);
+    // Se conservan los filtros activos y se agrega el de la fila elegida.
+    navegar(`/cotizaciones?${escribirFiltros(conAtributo(filtros, dimension, clave)).toString()}`);
   };
 
   return (
@@ -64,7 +63,7 @@ export function Distribucion({
           <tbody>
             {datos.map((d) => {
               const porcentaje = totalMonto ? Math.round((d.monto_neto / totalMonto) * 100) : 0;
-              const nombre = dimension === "tipo_cliente" ? capitalizar(d.clave) : d.clave;
+              const nombre = d.clave;
               return (
                 <tr
                   key={d.clave}

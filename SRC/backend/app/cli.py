@@ -98,42 +98,47 @@ def probar(args) -> None:
 
 
 def unificar_nombres(args) -> None:
-    """Unifica variantes de vendedor y comuna ya guardadas ("Ramirez" / "Ramírez") a la escritura más frecuente."""
+    """Unifica variantes ya guardadas de cada atributo ("Ramirez" / "Ramírez", "maipu" / "Maipú")
+    a la escritura con tildes; a igualdad, la más frecuente."""
     from collections import Counter, defaultdict
 
-    from sqlalchemy import func, update
+    from sqlalchemy import text
 
+    from app.services.atributos import clave_texto, con_tildes
     from app.services.extraccion import limpiar_comuna
-    from app.services.ingesta import clave_texto, con_tildes
 
+    reemplazar = text(
+        "UPDATE cotizaciones SET atributos = jsonb_set(atributos, ARRAY[:clave], to_jsonb(CAST(:nuevo AS text))) "
+        "WHERE empresa_id = :empresa AND atributos->>:clave = ANY(:viejos)"
+    )
     with SessionLocal() as db:
-        # Primero se limpian las comunas guardadas ("Ñuñoa, R.m" -> "Ñuñoa").
-        for (valor,) in db.execute(select(Cotizacion.comuna).where(Cotizacion.empresa_id == args.empresa_id, Cotizacion.comuna.is_not(None)).distinct()).all():
-            limpia = limpiar_comuna(valor)
-            if limpia != valor:
-                db.execute(update(Cotizacion).where(Cotizacion.empresa_id == args.empresa_id, Cotizacion.comuna == valor).values(comuna=limpia))
-        db.flush()
+        empresa = {"empresa": args.empresa_id}
+        conteos = db.execute(
+            text(
+                "SELECT e.key, e.value, count(*) FROM cotizaciones c CROSS JOIN LATERAL jsonb_each_text(c.atributos) e "
+                "WHERE c.empresa_id = :empresa GROUP BY e.key, e.value"
+            ),
+            empresa,
+        ).all()
+        por_campo: dict[str, Counter] = defaultdict(Counter)
+        for clave, valor, n in conteos:
+            # Las comunas guardadas se limpian primero ("Ñuñoa, R.m" -> "Ñuñoa").
+            limpio = limpiar_comuna(valor) if clave == "comuna" else valor
+            if limpio and limpio != valor:
+                db.execute(reemplazar, {**empresa, "clave": clave, "nuevo": limpio, "viejos": [valor]})
+            por_campo[clave][limpio or valor] += n
 
-        for campo in ("vendedor", "comuna"):
-            columna = getattr(Cotizacion, campo)
-            conteos = db.execute(
-                select(columna, func.count()).where(Cotizacion.empresa_id == args.empresa_id, columna.is_not(None)).group_by(columna)
-            ).all()
+        for clave, valores in por_campo.items():
             grupos: dict[str, Counter] = defaultdict(Counter)
-            for valor, n in conteos:
+            for valor, n in valores.items():
                 grupos[clave_texto(valor)][valor] = n
             for variantes in grupos.values():
                 if len(variantes) < 2:
                     continue
-                # La escritura con tildes; a igualdad, la más frecuente.
                 canonico = max(variantes, key=lambda v: (con_tildes(v), variantes[v]))
                 otras = [v for v in variantes if v != canonico]
-                db.execute(
-                    update(Cotizacion)
-                    .where(Cotizacion.empresa_id == args.empresa_id, columna.in_(otras))
-                    .values({campo: canonico})
-                )
-                print(f"{campo}: {otras} -> {canonico!r}")
+                db.execute(reemplazar, {**empresa, "clave": clave, "nuevo": canonico, "viejos": otras})
+                print(f"{clave}: {otras} -> {canonico!r}")
         db.commit()
 
 
@@ -277,7 +282,7 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--limite", type=int, default=200)
     p.set_defaults(func=probar)
 
-    p = sub.add_parser("unificar-nombres", help="Unifica variantes de vendedor y comuna (tildes, mayúsculas)")
+    p = sub.add_parser("unificar-nombres", help="Unifica variantes de los atributos (tildes, mayúsculas)")
     p.add_argument("--empresa-id", type=int, required=True)
     p.set_defaults(func=unificar_nombres)
 

@@ -130,15 +130,15 @@ describe("Épica 002 · dashboard y métricas", () => {
   it("CP-F13: muestra total de cotizaciones, clientes únicos y montos del año", async () => {
     renderApp("/?anio=2025");
     const indicadores = await screen.findByRole("region", { name: "Indicadores" });
-    for (const etiqueta of ["Cotizaciones", "Clientes únicos", "Monto cotizado", "Monto promedio"]) {
+    for (const etiqueta of ["Cotizaciones", "Clientes", "Monto cotizado", "Valor promedio"]) {
       expect(within(indicadores).getByText(etiqueta)).toBeInTheDocument();
     }
-    expect(screen.getByRole("heading", { name: "Monto cotizado por mes, 2025" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Mes a mes en 2025" })).toBeInTheDocument();
   });
 
   it("la tabla accesible del gráfico tiene los 12 meses de un año cerrado", async () => {
     renderApp("/?anio=2025");
-    const tabla = await screen.findByRole("table", { name: "Monto cotizado por mes, 2025" });
+    const tabla = await screen.findByRole("table", { name: "Cotizaciones por mes, 2025" });
     expect(within(tabla).getAllByRole("row")).toHaveLength(13);
   });
 
@@ -156,7 +156,7 @@ describe("Épica 002 · dashboard y métricas", () => {
 
   it("Todos los años cambia el gráfico a montos por año", async () => {
     renderApp("/?anio=todos");
-    expect(await screen.findByRole("heading", { name: "Monto cotizado por año" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Año a año" })).toBeInTheDocument();
   });
 });
 

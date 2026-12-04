@@ -3,20 +3,19 @@
  * La usan el cliente simulado (modo mock) y el servidor que simula la API (scripts/api-simulada.ts),
  * para que ambos respondan exactamente lo mismo.
  */
-import {
-  DIMENSIONES_ATRIBUTO,
-  type ClienteResumen,
-  type CotizacionDetalle,
-  type CotizacionResumen,
-  type Dimension,
-  type FiltrosCotizaciones,
-  type FiltrosMetricas,
-  type Granularidad,
-  type MetricaDistribucion,
-  type MetricaPeriodo,
-  type MetricasResumen,
-  type OpcionesFiltro,
-  type Pagina,
+import type {
+  CampoDetectado,
+  ClienteResumen,
+  CotizacionDetalle,
+  CotizacionResumen,
+  Dimension,
+  FiltrosCotizaciones,
+  FiltrosMetricas,
+  Granularidad,
+  MetricaDistribucion,
+  MetricaPeriodo,
+  MetricasResumen,
+  Pagina,
 } from "../types";
 import { clientes, cotizaciones } from "./datos";
 
@@ -34,7 +33,7 @@ function filtrar(f: Filtros) {
     (c) =>
       (!f.anio || c.fecha.startsWith(`${f.anio}-`)) &&
       (!f.cliente_id || c.cliente.id === f.cliente_id) &&
-      DIMENSIONES_ATRIBUTO.every((d) => !f[d] || c[d] === f[d]) &&
+      Object.entries(f.atributos ?? {}).every(([clave, valor]) => c.atributos[clave] === valor) &&
       (f.monto_min === undefined || c.monto_neto >= f.monto_min) &&
       (f.monto_max === undefined || c.monto_neto <= f.monto_max) &&
       (!termino || normalizar(c.numero).includes(termino) || normalizar(c.cliente.nombre).includes(termino) || (c.cliente.rut ?? "").includes(termino)),
@@ -109,17 +108,52 @@ export function metricasDistribucion({ dimension, limite = 10, ...f }: FiltrosMe
   };
   for (const c of filtrar(f)) {
     if (dimension === "producto") for (const it of c.items) !it.es_servicio && sumar(it.categoria, Math.round(it.cantidad), it.subtotal);
-    else sumar(dimension === "cliente" ? c.cliente.nombre : c[dimension], 1, c.monto_neto);
+    else sumar(dimension === "cliente" ? c.cliente.nombre : (c.atributos[dimension] ?? null), 1, c.monto_neto);
   }
   return [...grupos.values()].sort((a, b) => b.monto_neto - a.monto_neto).slice(0, limite);
 }
 
-export function opcionesFiltro(): OpcionesFiltro {
-  const opciones = {} as OpcionesFiltro;
-  for (const d of DIMENSIONES_ATRIBUTO) {
-    const frecuencia = new Map<string, number>();
-    for (const c of cotizaciones) if (c[d]) frecuencia.set(c[d] as string, (frecuencia.get(c[d] as string) ?? 0) + 1);
-    opciones[d] = [...frecuencia.entries()].sort((a, b) => b[1] - a[1]).map(([v]) => v);
+/** Mismas etiquetas que registra el backend al migrar los atributos de vidrios y aluminio. */
+const ETIQUETAS: Record<string, string> = {
+  material: "Material",
+  color: "Color",
+  vidrio: "Vidrio",
+  comuna: "Comuna",
+  vendedor: "Vendedor",
+  tipo_de_cliente: "Tipo de cliente",
+};
+
+/** Perfil de atributos, con la misma regla que app.services.atributos.es_relevante. */
+export function campos(): CampoDetectado[] {
+  const total = cotizaciones.length;
+  const frecuencias = new Map<string, Map<string, number>>();
+  for (const c of cotizaciones) {
+    for (const [clave, valor] of Object.entries(c.atributos)) {
+      const f = frecuencias.get(clave) ?? new Map<string, number>();
+      f.set(valor, (f.get(valor) ?? 0) + 1);
+      frecuencias.set(clave, f);
+    }
   }
-  return opciones;
+  const principal = new Map<string, number>();
+  const lista = [...frecuencias.entries()].map(([clave, f]): CampoDetectado => {
+    const n = [...f.values()].reduce((a, b) => a + b, 0);
+    principal.set(clave, Math.max(...f.values()) / n);
+    const d = f.size;
+    const relevante = n >= Math.max(3, 0.05 * total) && d >= 2 && d <= 300 && d <= Math.max(5, 0.4 * n);
+    return {
+      clave,
+      etiqueta: ETIQUETAS[clave] ?? clave.charAt(0).toUpperCase() + clave.slice(1).replace(/_/g, " "),
+      cotizaciones: n,
+      valores_distintos: d,
+      relevante,
+      opciones: relevante ? [...f.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 60).map(([v]) => v) : [],
+    };
+  });
+  // Mismo orden que app.services.atributos.orden_informativo: primero los que más dicen de lo que se cotiza.
+  const orden = (c: CampoDetectado) => [Number(!c.relevante), Number((principal.get(c.clave) ?? 1) >= 0.9), Number(c.valores_distintos > 30), -c.cotizaciones] as const;
+  return lista.sort((a, b) => {
+    const [x, y] = [orden(a), orden(b)];
+    for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return (x[i] as number) - (y[i] as number);
+    return a.etiqueta.localeCompare(b.etiqueta);
+  });
 }

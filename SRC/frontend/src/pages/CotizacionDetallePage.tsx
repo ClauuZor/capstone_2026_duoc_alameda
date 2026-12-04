@@ -1,11 +1,13 @@
 import { Link, useLocation, useParams } from "react-router-dom";
+import { BotonPdf } from "../components/BotonPdf";
 import { Encabezado } from "../components/Controles";
 import { EstadoCarga, EstadoError, EstadoVacio } from "../components/Estados";
-import { useCotizacion } from "../hooks/consultas";
+import { useCampos, useCotizacion } from "../hooks/consultas";
 import { useTitulo } from "../hooks/useTitulo";
 import { formatCLP, formatFecha, formatNumero } from "../lib/format";
 
-const capitalizar = (s: string) => s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
+/** "tipo_de_cliente" -> "Tipo de cliente", si el campo aún no tiene nombre registrado. */
+const etiquetaDeClave = (clave: string) => clave.charAt(0).toUpperCase() + clave.slice(1).replace(/_/g, " ");
 
 /** Bloque de datos etiqueta/valor; las filas sin valor no se muestran. */
 function Ficha({ titulo, filas }: { titulo: string; filas: [string, string | null | undefined][] }) {
@@ -14,7 +16,7 @@ function Ficha({ titulo, filas }: { titulo: string; filas: [string, string | nul
     <div className="rounded-lg border border-borde bg-superficie p-4">
       <h2 className="mb-2 font-semibold">{titulo}</h2>
       {visibles.length === 0 ? (
-        <p className="text-sm text-texto-suave">Sin datos en el PDF.</p>
+        <p className="text-sm text-texto-suave">Sin datos registrados.</p>
       ) : (
         <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
           {visibles.map(([etiqueta, valor]) => (
@@ -32,10 +34,12 @@ function Ficha({ titulo, filas }: { titulo: string; filas: [string, string | nul
 export function CotizacionDetallePage() {
   const { id } = useParams();
   const ubicacion = useLocation();
-  const volverA = (ubicacion.state as { volverA?: string } | null)?.volverA ?? "";
+  const estado = ubicacion.state as { volverA?: string; creada?: boolean } | null;
+  const volverA = estado?.volverA ?? "";
   const idNumerico = Number(id);
   const valido = Number.isInteger(idNumerico) && idNumerico > 0;
   const consulta = useCotizacion(valido ? idNumerico : null);
+  const campos = useCampos();
   useTitulo(consulta.data?.numero ?? "Cotización");
 
   const volver = (
@@ -56,9 +60,16 @@ export function CotizacionDetallePage() {
   const hayDenominacion = c.items.some((it) => it.denominacion);
   const columnasAntesDelSubtotal = 4 + (hayDenominacion ? 1 : 0) + (hayMedidas ? 1 : 0);
 
+  const tieneOriginal = c.documento.url_drive !== null;
+
   return (
     <>
       <div className="mb-4">{volver}</div>
+      {estado?.creada && (
+        <p role="status" className="mb-4 rounded-lg border border-vidrio/40 bg-vidrio-tenue px-4 py-3 font-medium text-vidrio-fuerte">
+          Cotización N° {c.numero} guardada. Ya puedes descargarla en PDF.
+        </p>
+      )}
       <Encabezado
         titulo={c.numero}
         descripcion={
@@ -78,13 +89,36 @@ export function CotizacionDetallePage() {
         }
       />
 
-      <section aria-label="Datos de la cotización" className="mb-8 grid gap-4 md:grid-cols-3">
+      <section aria-label="Acciones" className="mb-6 flex flex-wrap items-start gap-3">
+        {tieneOriginal ? (
+          <>
+            <BotonPdf id={c.id} version="original">
+              Descargar PDF original
+            </BotonPdf>
+            <BotonPdf id={c.id} version="generado" variante="secundario">
+              PDF con formato Cotiza+
+            </BotonPdf>
+          </>
+        ) : (
+          <BotonPdf id={c.id} version="generado">
+            Descargar PDF
+          </BotonPdf>
+        )}
+        <Link
+          to="/cotizaciones/nueva"
+          state={{ base: c }}
+          className="rounded-md border border-borde-fuerte bg-superficie px-4 py-2 font-semibold hover:bg-hundido"
+        >
+          Crear una a partir de esta
+        </Link>
+      </section>
+
+      <section aria-label="Datos de la cotización" className="mb-8 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         <Ficha
           titulo="Cliente"
           filas={[
             ["Nombre", c.cliente.nombre],
             ["RUT", c.cliente.rut],
-            ["Tipo", c.tipo_cliente && capitalizar(c.tipo_cliente)],
             ["Teléfono", c.cliente_telefono],
             ["Correo", c.cliente_email],
           ]}
@@ -93,20 +127,23 @@ export function CotizacionDetallePage() {
           titulo="Proyecto"
           filas={[
             ["Descripción", c.proyecto],
-            ["Material", c.material],
-            ["Color", c.color],
-            ["Vidrio", c.vidrio],
-            ["Comuna", c.comuna],
             ["Dirección", c.direccion],
             ["Superficie", m2Total > 0 ? `${formatNumero(Math.round(m2Total * 100) / 100)} m²` : null],
           ]}
+        />
+        {/* Los atributos de la cotización, según el rubro de la empresa (material, modelo, comuna…). */}
+        <Ficha
+          titulo="Características"
+          filas={Object.entries(c.atributos).map(([clave, valor]) => [
+            campos.data?.find((campo) => campo.clave === clave)?.etiqueta ?? etiquetaDeClave(clave),
+            valor,
+          ])}
         />
         <Ficha
           titulo="Condiciones"
           filas={[
             ["Emisión", formatFecha(c.fecha)],
             ["Vencimiento", c.fecha_vencimiento && formatFecha(c.fecha_vencimiento)],
-            ["Vendedor", c.vendedor],
             ["Descuento", c.descuento > 0 ? `${formatCLP(c.descuento)} (${Math.round((c.descuento / c.subtotal_bruto) * 1000) / 10} %)` : "Sin descuento"],
           ]}
         />
@@ -191,7 +228,9 @@ export function CotizacionDetallePage() {
           Documento de origen
         </h2>
         <p className="mt-2 break-all">
-          {c.documento.url_drive ? (
+          {c.origen === "creada" ? (
+            <>Creada en Cotiza+ con el formulario (no proviene de un PDF de Google Drive).</>
+          ) : c.documento.url_drive ? (
             <a href={c.documento.url_drive} target="_blank" rel="noreferrer" className="font-medium text-vidrio hover:underline">
               {c.documento.nombre_archivo} (abrir en Google Drive)
             </a>

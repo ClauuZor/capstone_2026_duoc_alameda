@@ -5,11 +5,13 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    Index,
     Numeric,
     String,
     UniqueConstraint,
     func,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.database import Base
@@ -24,6 +26,7 @@ class Cotizacion(Base):
             "numero",
             name="uq_cotizacion_empresa_numero"
         ),
+        Index("ix_cotizaciones_atributos", "atributos", postgresql_using="gin", postgresql_ops={"atributos": "jsonb_path_ops"}),
     )
 
     id: Mapped[int] = mapped_column(
@@ -81,16 +84,13 @@ class Cotizacion(Base):
     # Descuento sobre el subtotal; el subtotal antes del descuento es subtotal + descuento.
     descuento: Mapped[Decimal] = mapped_column(Numeric(15, 2), nullable=False, default=0, server_default="0")
 
-    # Atributos comerciales extraídos del PDF (opcionales).
     fecha_vencimiento: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
-    tipo_cliente: Mapped[Optional[str]] = mapped_column(String(50), nullable=True, index=True)
-    comuna: Mapped[Optional[str]] = mapped_column(String(100), nullable=True, index=True)
     direccion: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     proyecto: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
-    material: Mapped[Optional[str]] = mapped_column(String(50), nullable=True, index=True)
-    color: Mapped[Optional[str]] = mapped_column(String(50), nullable=True, index=True)
-    vidrio: Mapped[Optional[str]] = mapped_column(String(50), nullable=True, index=True)
-    vendedor: Mapped[Optional[str]] = mapped_column(String(100), nullable=True, index=True)
+
+    # Características de la venta según el rubro de la empresa: {"material": "PVC", "comuna": "Ñuñoa"…}.
+    # Se descubren al extraer (ver app.services.atributos); el índice GIN acelera los filtros.
+    atributos: Mapped[dict[str, str]] = mapped_column(JSONB, nullable=False, default=dict, server_default="{}")
 
     fecha_creacion: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

@@ -28,12 +28,8 @@ export const CotizacionResumen = z.object({
   iva: montoCLP,
   total: montoCLP,
   descuento: montoCLP,
-  tipo_cliente: textoOpcional,
-  comuna: textoOpcional,
-  material: textoOpcional,
-  color: textoOpcional,
-  vidrio: textoOpcional,
-  vendedor: textoOpcional,
+  // Atributos según el rubro de la empresa: {material: "PVC"}, {modelo: "Nórdico"}…
+  atributos: z.record(z.string().regex(/^[a-z0-9_]{1,40}$/), z.string()),
 });
 
 const medida = z.number().nonnegative().nullable();
@@ -57,6 +53,7 @@ export const ItemCotizacion = z.object({
 export const CotizacionDetalle = CotizacionResumen.extend({
   items: z.array(ItemCotizacion),
   documento: z.object({ nombre_archivo: z.string(), url_drive: z.string().url().nullable() }),
+  origen: z.enum(["importada", "creada"]),
   proyecto: textoOpcional,
   direccion: textoOpcional,
   fecha_vencimiento: fechaISO.nullable(),
@@ -85,13 +82,13 @@ export const MetricasResumen = z.object({
 
 export const MetricaDistribucion = z.object({ clave: z.string().min(1), cantidad: entero.nonnegative(), monto_neto: montoCLP });
 
-export const OpcionesFiltro = z.object({
-  material: z.array(z.string()),
-  color: z.array(z.string()),
-  vidrio: z.array(z.string()),
-  comuna: z.array(z.string()),
-  vendedor: z.array(z.string()),
-  tipo_cliente: z.array(z.string()),
+export const CampoDetectado = z.object({
+  clave: z.string().regex(/^[a-z0-9_]{1,40}$/),
+  etiqueta: z.string().min(1),
+  cotizaciones: entero.nonnegative(),
+  valores_distintos: entero.nonnegative(),
+  relevante: z.boolean(),
+  opciones: z.array(z.string()),
 });
 
 export const MetricaPeriodo = z.object({ periodo: z.string().regex(/^\d{4}(-\d{2})?$/, "se esperaba YYYY o YYYY-MM"), cantidad: entero.nonnegative(), monto_neto: montoCLP });

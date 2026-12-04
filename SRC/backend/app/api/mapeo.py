@@ -23,9 +23,6 @@ def cliente_resumen(cliente: Cliente) -> ClienteResumen:
     return ClienteResumen(id=cliente.id, nombre=cliente.nombre, rut=cliente.rut)
 
 
-ATRIBUTOS = ("tipo_cliente", "comuna", "material", "color", "vidrio", "vendedor")
-
-
 def cotizacion_resumen(cotizacion: Cotizacion, cantidad_items: int) -> CotizacionResumen:
     return CotizacionResumen(
         id=cotizacion.id,
@@ -37,7 +34,7 @@ def cotizacion_resumen(cotizacion: Cotizacion, cantidad_items: int) -> Cotizacio
         iva=clp(cotizacion.iva),
         total=clp(cotizacion.total),
         descuento=clp(cotizacion.descuento),
-        **{a: getattr(cotizacion, a) for a in ATRIBUTOS},
+        atributos=cotizacion.atributos or {},
     )
 
 
@@ -72,12 +69,13 @@ def cotizacion_detalle(cotizacion: Cotizacion) -> CotizacionDetalle:
     if documentos:
         documento = DocumentoOrigen(nombre_archivo=documentos[0].nombre_archivo, url_drive=documentos[0].url_drive)
     else:
-        documento = DocumentoOrigen(nombre_archivo="Sin documento de origen", url_drive=None)
+        documento = DocumentoOrigen(nombre_archivo="Creada en Cotiza+", url_drive=None)
 
     return CotizacionDetalle(
         **resumen.model_dump(),
         items=[item(i) for i in items],
         documento=documento,
+        origen="importada" if documentos else "creada",
         proyecto=cotizacion.proyecto,
         direccion=cotizacion.direccion,
         fecha_vencimiento=cotizacion.fecha_vencimiento,

@@ -100,7 +100,40 @@ username=usuario@empresa.cl&password=********
 }
 ```
 
-`cantidad` admite decimales (m², ml). `unidad` y `url_drive` pueden ser `null`.
+`cantidad` admite decimales (m², ml). `unidad` y `url_drive` pueden ser `null`. `origen` es `"importada"` (leída de un PDF de Drive) o `"creada"` (hecha con el formulario de Cotiza+; en ese caso `documento.url_drive` es `null`).
+
+**`GET /cotizaciones/siguiente-numero`** → `{ "numero": "9521" }`: el mayor número puramente numérico de la empresa más uno. Es el que recibe una cotización creada sin indicar número.
+
+**`POST /cotizaciones`** → `201` con el mismo cuerpo que `GET /cotizaciones/{id}`. Crea una cotización desde el formulario.
+
+```json
+{
+  "numero": null,
+  "fecha": "2026-11-23",
+  "fecha_vencimiento": "2026-12-08",
+  "cliente": { "nombre": "Constructora Andes SpA", "rut": "76.111.222-8", "telefono": null, "email": null },
+  "proyecto": "Ventanas edificio Los Aromos", "direccion": null,
+  "atributos": { "Comuna": "Ñuñoa", "Tipo de cliente": "Empresa", "Material": "PVC", "Vidrio": "Termopanel" },
+  "descuento": 40000,
+  "items": [
+    { "descripcion": "Corredera 2 hojas PVC termopanel", "cantidad": 4, "precio_unitario": 185000, "denominacion": "V01", "ancho_m": 1.5, "alto_m": 1.2 },
+    { "descripcion": "Instalación", "cantidad": 1, "precio_unitario": 120000 }
+  ]
+}
+```
+
+- El backend calcula subtotales, neto (`suma − descuento`), IVA (19 %) y total; la categoría del ítem (Corredera, Instalación…) y los m² se deducen igual que en la ingesta.
+- El cliente se reutiliza si ya existe uno con ese RUT (o, sin RUT, con el mismo nombre); si no, se crea. Teléfono y correo, si vienen, actualizan los del cliente.
+- `atributos` usa como clave el nombre del campo, existente ("Material") o nuevo ("Modelo"); los valores se guardan con la misma escritura que los ya registrados ("nunoa" → "Ñuñoa"), para que los filtros los agrupen.
+- `409` si el número ya existe; `422` si el RUT no es válido, no hay ítems, una cantidad no es positiva, el vencimiento es anterior a la emisión o el descuento supera el subtotal.
+
+**`GET /cotizaciones/{id}/pdf?version=auto|original|generado`** → `application/pdf` como adjunto (`Content-Disposition` con el nombre del archivo, expuesto por CORS).
+
+| `version` | Respuesta |
+| --- | --- |
+| `original` | El PDF de Google Drive del que se leyó la cotización. `404` si fue creada en Cotiza+; `502` si Drive no responde o la conexión venció. |
+| `generado` | Un PDF nuevo con el formato de Cotiza+ (encabezado de la empresa, cliente, proyecto, ítems con medidas y totales). Sus etiquetas son las que reconocen las reglas de extracción, así que si se sube a Drive se vuelve a leer sin errores. |
+| `auto` (por defecto) | El original si existe y Drive responde; si no, el generado. |
 
 **`GET /clientes`** → `ClienteResumen[]` (`id`, `nombre`, `rut`), ordenado por nombre. `rut` puede ser `null`.
 
@@ -121,24 +154,24 @@ Se calculan **en el backend sobre el conjunto filtrado completo**, nunca en el f
 | `monto_neto_total` | Suma de `monto_neto` (sin IVA). Es monto **cotizado**, no vendido. |
 | Monto promedio | No lo entrega la API: el frontend lo calcula como `monto_neto_total / total_cotizaciones`. |
 
-### Atributos comerciales, filtros y métricas adicionales
+### Atributos según el rubro, filtros y métricas adicionales
 
-Además de lo anterior, cada cotización expone atributos extraídos del PDF (todos pueden ser `null` si el formato no los trae):
+Las características de cada cotización no son columnas fijas: se guardan en `atributos` (`{clave: valor}`) y **se adaptan solas al rubro de cada empresa**. Se detectan al extraer: las reglas leen cualquier etiqueta `ETIQUETA: valor` del encabezado del PDF (además de las reglas propias de vidrios y aluminio), la IA de respaldo informa los campos que encuentra y el formulario de creación admite campos nuevos. Los nombres equivalentes se unifican (`EJECUTIVO` → `vendedor`, `TIPO` → `tipo_de_cliente`).
 
 | Campo | Dónde | Ejemplo |
 | --- | --- | --- |
-| `tipo_cliente`, `comuna`, `material`, `color`, `vidrio`, `vendedor` | listado y detalle | `"PARTICULAR"`, `"Providencia"`, `"PVC"`, `"Nogal"`, `"Termopanel"`, `"Ana Pérez S."` |
+| `atributos` | listado y detalle | vidrios: `{"material": "PVC", "vidrio": "Termopanel", "comuna": "Ñuñoa", "vendedor": "Ana Pérez S.", "tipo_de_cliente": "Particular"}`; mueblería: `{"modelo": "Nórdico", "terminacion": "Roble"}` |
 | `descuento` (int) | listado y detalle | `40000` |
 | `proyecto`, `direccion`, `fecha_vencimiento`, `cliente_telefono`, `cliente_email`, `subtotal_bruto` | detalle | |
-| ítems: `denominacion`, `ancho_m`, `alto_m`, `m2`, `categoria`, `es_servicio` | detalle | `"V01"`, `1.5`, `1.9`, `2.85`, `"Corredera"`, `false` |
+| ítems: `denominacion`, `ancho_m`, `alto_m`, `m2`, `categoria`, `es_servicio` | detalle | `"V01"`, `1.5`, `1.9`, `2.85`, `"Corredera"`, `false`. Si ninguna categoría del rubro vidrios aplica, `categoria` es la palabra que nombra el producto (`"Escritorio"`). |
 
-`GET /cotizaciones` y todos los `/metricas/*` aceptan además los filtros `material`, `color`, `vidrio`, `comuna`, `vendedor` y `tipo_cliente` (valor exacto). El listado acepta también `monto_min` y `monto_max` (neto, CLP), y `q` busca también en el proyecto.
+**Filtros por atributo:** `GET /cotizaciones` y todos los `/metricas/*` aceptan `?clave=valor` para cualquier atributo (`?material=PVC&comuna=Ñuñoa`, valor exacto, hasta 10). Todo parámetro que no sea fijo (`cliente_id`, `anio`, `q`, `monto_min`, `monto_max`, `page`, `page_size`, `dimension`, `limite`, `granularidad`, `version`) se interpreta como atributo. El listado acepta también `monto_min` y `monto_max` (neto, CLP), y `q` busca también en el proyecto.
 
 | Endpoint | Respuesta |
 | --- | --- |
-| `GET /metricas/resumen` | Agrega `monto_total` (con IVA), `descuento_total`, `cotizaciones_con_descuento`, `m2_cotizados` y `cotizaciones_con_instalacion`. |
-| `GET /metricas/distribucion?dimension=&limite=10` | `[{ clave, cantidad, monto_neto }]` de mayor a menor monto. `dimension`: `material`, `color`, `vidrio`, `comuna`, `vendedor`, `tipo_cliente`, `cliente` o `producto` (ítems por categoría, sin servicios; `cantidad` = unidades). |
-| `GET /metricas/opciones` | `{ material: [], color: [], vidrio: [], comuna: [], vendedor: [], tipo_cliente: [] }`: valores existentes, del más al menos frecuente. |
+| `GET /metricas/campos` | `[{ clave, etiqueta, cotizaciones, valores_distintos, relevante, opciones }]`: los atributos de la empresa. `relevante` indica si sirve para filtrar y graficar (aparece en al menos el 5 % de las cotizaciones y agrupa: entre 2 y 300 valores, no casi uno por cotización); `opciones` son sus valores del más al menos frecuente. Vienen ordenados de más a menos informativo (primero los que no tienen un valor que domine el 90 % y tienen pocos valores). Con esto el frontend arma los filtros, los gráficos del resumen, las columnas del listado y el formulario. |
+| `GET /metricas/resumen` | Agrega `monto_total` (con IVA), `descuento_total`, `cotizaciones_con_descuento`, `m2_cotizados` y `cotizaciones_con_instalacion` (la interfaz oculta los dos últimos si son 0, como en rubros sin medidas). |
+| `GET /metricas/distribucion?dimension=&limite=10` | `[{ clave, cantidad, monto_neto }]` de mayor a menor monto. `dimension`: la clave de cualquier atributo, `cliente` o `producto` (ítems por categoría, sin servicios; `cantidad` = unidades). |
 
 ### 2.1 Conexión con Google Drive e ingesta (Épica 001)
 

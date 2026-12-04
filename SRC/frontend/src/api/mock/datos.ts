@@ -189,13 +189,9 @@ export const cotizaciones: CotizacionDetalle[] = [];
             nombre_archivo: `Cotizacion_${numero}_${slug(cliente.nombre)}.pdf`,
             url_drive: `https://drive.google.com/file/d/${drive_file_id}/view`,
           },
+          origen: "importada",
           // Se completan en enriquecer().
-          tipo_cliente: null,
-          comuna: null,
-          material: null,
-          color: null,
-          vidrio: null,
-          vendedor: null,
+          atributos: {},
           descuento: 0,
           subtotal_bruto: monto_neto,
           proyecto: null,
@@ -235,18 +231,27 @@ export const cotizaciones: CotizacionDetalle[] = [];
     [/retiro/i, "Desinstalación", true],
     [/flete/i, "Traslado", true],
   ];
-  const tipoPorCliente = new Map<string, string>(NOMBRES_CLIENTES.map(([nombre, empresa]) => [nombre, empresa ? "EMPRESA" : "PARTICULAR"]));
+  const tipoPorCliente = new Map<string, string>(NOMBRES_CLIENTES.map(([nombre, empresa]) => [nombre, empresa ? "Empresa" : "Particular"]));
   for (const c of cotizaciones) {
+    // Mismo orden de sorteo que antes, para que los datos simulados no cambien.
     const [material, colores] = elegir2(MATERIALES);
-    c.tipo_cliente = tipoPorCliente.get(c.cliente.nombre) ?? null;
-    c.comuna = elegir2(COMUNAS);
-    c.material = material;
-    c.color = elegir2(colores);
-    c.vidrio = elegir2(VIDRIOS);
-    c.vendedor = elegir2(VENDEDORES);
+    const comuna = elegir2(COMUNAS);
+    const color = elegir2(colores);
+    const vidrio = elegir2(VIDRIOS);
+    const vendedor = elegir2(VENDEDORES);
+    // Mismas claves que guarda el backend (app.services.etiquetas.slug).
+    const atributos: Record<string, string | null | undefined> = {
+      material,
+      color,
+      vidrio,
+      comuna,
+      vendedor,
+      tipo_de_cliente: tipoPorCliente.get(c.cliente.nombre),
+    };
+    c.atributos = Object.fromEntries(Object.entries(atributos).filter((par): par is [string, string] => !!par[1]));
     c.descuento = 0;
     c.subtotal_bruto = c.monto_neto;
-    c.proyecto = [material, c.color, c.vidrio].filter(Boolean).join(", ").toUpperCase();
+    c.proyecto = [material, color, vidrio].filter(Boolean).join(", ").toUpperCase();
     c.direccion = null;
     const [a, m, d] = c.fecha.split("-").map(Number) as [number, number, number];
     const venc = new Date(Date.UTC(a, m - 1, d + 10));
